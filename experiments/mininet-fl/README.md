@@ -16,10 +16,18 @@ Options: `--clients 4,16,32`, `--patterns star,edge,star-q8,star-topk`, `--bw 10
 `--out`, `--rejected` (default: `rejected.csv` next to `--out`), `--switch auto|linux-bridge`
 (`linux-bridge` skips the Open vSwitch `modprobe`, so no OVS module is loaded on a Linux host).
 
+## Baselines (038)
+
+`results/e1.csv` was run on Windows under Docker Desktop's kernel (Linux bridges there too, since that
+kernel has no OVS module). Grids on lazarus (native Ubuntu kernel, `--switch linux-bridge`) are a new
+baseline and are **not comparable** with `e1.csv`: a new grid goes to its own `--out` and is compared only
+with itself. `results/probe-test.csv` is lazarus.
+
 ## Shaping check (036)
 
-- **Probe before each run.** After `net.start()`, `iperf3 -u -b <1.2 x bw>` (UDP, 2 s, `c0` -> `root`) must
-  arrive at 0.85-1.15 x `bw` (above: shaping off; below: link broken), and `ping -c 3` must show a minimum
+- **Probe before each run.** After `net.start()`, `iperf3 -u -b <2.0 x bw>` (UDP, 2 s, `c0` -> `root`) must
+  arrive at 0.70-1.15 x `bw` (038: shaped arrives at about 1 x, unshaped at about 2 x; the lower bound only
+  catches a broken link, `check_floor.py` covers slow runs), and `ping -c 3` must show a minimum
   RTT of at least 0.9 x 2 x `latency`. UDP rather than TCP, so TCP slow start at long RTTs does not decide
   the result (037). Otherwise the run goes to
   `rejected.csv` with a `reason` (`probe: 812 Mbit/s > 110`), the net is cleaned up (`mn -c`) and the config
@@ -27,7 +35,8 @@ Options: `--clients 4,16,32`, `--patterns star,edge,star-q8,star-topk`, `--bw 10
   `probe_rtt_ms`. The old `e1.csv` has no probe columns and is not rewritten: new runs need a new `--out`.
   Probe tests in `results/probe-test.csv`: row 1 is the earlier TCP probe (4 clients, star, 100 Mbit/s,
   20 ms: 86.4 Mbit/s, 40.1 ms); rows 2-3 are the UDP probe on the same config (95.3 Mbit/s, 40.3 ms) and on
-  16 clients, star-q8, 100 Mbit/s, 100 ms (88.6 Mbit/s, 200.3 ms). All accepted.
+  16 clients, star-q8, 100 Mbit/s, 100 ms (88.6 Mbit/s, 200.3 ms), sent at 1.2 x; rows 4-5 are the same two
+  configs sent at 2.0 x (95.3 Mbit/s, 40.2 ms; 88.6 Mbit/s, 200.1 ms). All accepted.
 - **Host kernel modules.** Mininet's `tc` (htb, netem) and the Linux bridges load kernel modules on the host;
   this is accepted for this experiment. `--switch linux-bridge` avoids loading Open vSwitch.
 - **Minimum round time.** `python experiments/mininet-fl/check_floor.py` prints, per row of `e1.csv` and
