@@ -14,8 +14,23 @@ def test_workflows_are_read_only_and_never_use_pull_request_target():
         assert "pull_request_target" not in text, path.name
         data = yaml.safe_load(text)
         assert data.get("permissions") == {"contents": "read"}, path.name
-        for job in data["jobs"].values():
-            assert job.get("permissions", {"contents": "read"}) == {"contents": "read"}, path.name
+        for name, job in data["jobs"].items():
+            # 031 Part D: the one exception, the release-PR job, may open or edit a PR and nothing more.
+            allowed = ({"contents": "read", "pull-requests": "write"}
+                       if (path.name, name) == ("release-pr.yml", "release-pr") else {"contents": "read"})
+            assert job.get("permissions", {"contents": "read"}) == allowed, path.name
+
+
+def test_release_pr_workflow_is_manual_and_never_merges_or_tags():
+    text = (ROOT / ".github" / "workflows" / "release-pr.yml").read_text(encoding="utf-8")
+    data = yaml.safe_load(text)
+    on = data.get("on", data.get(True))  # YAML 1.1 reads the key `on` as True
+    assert list(on) == ["workflow_dispatch"] and on["workflow_dispatch"]["inputs"]["version"]["required"] is True
+    script = data["jobs"]["release-pr"]["steps"][1]["run"]
+    commands = [line.strip() for line in script.splitlines()]
+    assert not any(c.startswith(("gh pr merge", "git tag", "git push")) for c in commands)  # only echoed as advice
+    assert "${{ inputs.version }}" not in script  # the input reaches the shell only through an env var
+    assert "--base main --head develop" in script and "grep -Eq '^v[0-9]+" in script
 
 
 def test_local_ci_gate_files_exist():
