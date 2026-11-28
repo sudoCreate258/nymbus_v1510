@@ -4,9 +4,8 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 
 from core.models import Contributor
-from core.services.probe_report import SCORED_KINDS, kind_report
-
-DISCLAIMER = "Load gauge, not a medical assessment."
+from core.services.common import DISCLAIMER
+from core.services.probe_report import DEFAULT_BASELINE_N, SCORED_KINDS, kind_report
 
 
 def jsonable(report, contributor):
@@ -47,8 +46,10 @@ def _state(condition, true_text, false_text):
 def render_text(item):
     lines = [f"== {item['kind']} =="]
     base = item["baseline"]
-    if item["status"] == "insufficient_baseline":
-        lines.append(f"Baseline: insufficient baseline ({base['n']} of 10 sessions); no flags raised.")
+    if item["status"] == "insufficient_baseline" and base["n"] < DEFAULT_BASELINE_N:
+        lines.append(f"Baseline: insufficient baseline ({base['n']} of {DEFAULT_BASELINE_N} sessions); no flags raised.")
+    elif item["status"] == "insufficient_baseline":
+        lines.append(f"Baseline: {'; '.join(item['reasons'])}; no flags raised.")
     else:
         lines.append(f"Baseline ({base['source']}): {base['start']} to {base['end']}, n={base['n']}")
         for name, s in base["stats"].items():

@@ -10,7 +10,25 @@ from django.utils import timezone
 
 from nymbus.provenance import canonical_bytes, compute_cid
 
-_NON_CONTENT_FIELDS = {"cid", "contributor", "created_at"}
+_NON_CONTENT_FIELDS = {"cid", "contributor", "created_at", "created_seq"}
+# Identity and bookkeeping columns of a record: never content, never copied into a correction.
+IDENTITY_FIELDS = {"id"} | _NON_CONTENT_FIELDS
+CREATION_SEQUENCE = "core_creation_seq"
+
+
+class NextCreation(models.Func):
+    """nextval() of the one sequence shared by every record table, Supersession and the ledger:
+    a creation order that a host clock stepping back cannot reorder (M6; export replays in it)."""
+    template = f"nextval('{CREATION_SEQUENCE}')"
+    output_field = models.BigIntegerField()
+
+    def __init__(self):
+        super().__init__()
+
+
+def creation_seq_field():
+    return models.BigIntegerField(db_default=NextCreation(), editable=False, db_index=True,
+                                  help_text="Creation order across all records (not content).")
 
 
 _WIDE = Context(prec=60)
@@ -88,6 +106,7 @@ class Supersession(models.Model):
     contributor = models.ForeignKey(Contributor, on_delete=models.PROTECT)
     reason = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    created_seq = creation_seq_field()
 
     objects = AppendOnlyQuerySet.as_manager()
 
@@ -127,6 +146,48 @@ class Supersession(models.Model):
         raise ImmutableRecordError("Supersession events cannot be deleted.")
 
 
+MAX_CHAIN = 50  # guard when following correction chains
+
+
+class Lineage:
+    """Correction chains of one contributor, loaded once, followed in memory.
+
+    A record's "lineage" is every CID whose chain of corrections ends at the same
+    current record. Records that point to another record by CID (sets to their
+    session, resets to their probes) use it so that correcting the target does
+    not orphan what points to it.
+    """
+
+    def __init__(self, contributor_id):
+        self.next = dict(
+            Supersession.objects.filter(contributor_id=contributor_id).order_by("id").values_list("old_cid", "new_cid")
+        )  # later events win
+
+    def resolve(self, cid, current_cids):
+        """The CID in current_cids that cid's chain ends at, or None."""
+        for _ in range(MAX_CHAIN):
+            if cid in current_cids:
+                return cid
+            if cid not in self.next:
+                return None
+            cid = self.next[cid]
+        return None
+
+    def group(self, current_cids):
+        """{member CID: current CID} for every CID whose chain ends at one of current_cids."""
+        current_cids = set(current_cids)
+        out = {cid: cid for cid in current_cids}
+        for cid in self.next:
+            found = self.resolve(cid, current_cids)
+            if found is not None:
+                out[cid] = found
+        return out
+
+    def members(self, current_cid):
+        """Every CID whose chain ends at current_cid (including itself)."""
+        return set(self.group({current_cid}))
+
+
 class ProvenancedRecord(models.Model):
     """Abstract base: immutable record keyed by a CID over its canonical content.
 
@@ -142,6 +203,7 @@ class ProvenancedRecord(models.Model):
     cid = models.CharField(max_length=128, unique=True, editable=False)
     contributor = models.ForeignKey(Contributor, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
+    created_seq = creation_seq_field()
 
     objects = RecordQuerySet.as_manager()
 
@@ -173,7 +235,7 @@ class ProvenancedRecord(models.Model):
 
     def clean(self):
         for field in self._meta.concrete_fields:
-            if isinstance(field, models.DateTimeField) and field.name != "created_at":
+            if isinstance(field, models.DateTimeField) and field.name not in IDENTITY_FIELDS:
                 value = getattr(self, field.attname)
                 if isinstance(value, datetime.datetime) and timezone.is_naive(value):
                     raise ValidationError({field.name: "Naive datetimes are not allowed; include a time zone."})
@@ -334,6 +396,7 @@ class ProbeSession(ProvenancedRecord):
         PUZZLE_SET = "puzzle_set"
         RAPID_GAME = "rapid_game"
         MODULE = "module"
+        MINI_PUZZLE = "mini_puzzle"  # about 5 puzzles between work blocks (M3)
 
     class Location(models.TextChoices):
         OFFICE = "office"
@@ -376,6 +439,12 @@ class ProbeSession(ProvenancedRecord):
 
 class WorkBlock(ProvenancedRecord):
     record_kind = "work_block"
+    OMIT_IF_NULL = ("posture", "planned_length_min")
+
+    class Posture(models.TextChoices):
+        SIT = "sit"
+        STAND = "stand"
+        MIXED = "mixed"
 
     class TaskType(models.TextChoices):
         CODE = "code"
@@ -401,6 +470,12 @@ class WorkBlock(ProvenancedRecord):
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(5)]
     )
     notes = models.TextField(blank=True)
+    # Added in M3 (both in OMIT_IF_NULL, so earlier CIDs are unchanged).
+    posture = models.CharField(max_length=8, choices=Posture.choices, null=True, blank=True)
+    planned_length_min = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(240)],
+        help_text="Pomodoro length the block was planned at, e.g. 25, 40 or 50.",
+    )
 
     class Meta:
         ordering = ["-start"]
@@ -424,6 +499,28 @@ class WorkBlock(ProvenancedRecord):
         """Derived, never stored."""
         return self.end - self.start
 
+    # CID of the block this one corrects; set by the correction path so the
+    # correction may overlap the record it replaces. Not a field, not in the CID.
+    replaces_cid = None
+
+    def overlapping(self):
+        """Current blocks of the same contributor that overlap this one (touching is fine).
+
+        Excludes the block being corrected and an identical record (same CID),
+        which is a duplicate, not an overlap.
+        """
+        others = WorkBlock.objects.current().filter(
+            contributor_id=self.contributor_id, start__lt=self.end, end__gt=self.start
+        )
+        if self.pk:
+            others = others.exclude(pk=self.pk)
+        skip = {self.replaces_cid} if self.replaces_cid else set()
+        try:
+            skip.add(self.compute_cid())
+        except (ValidationError, Contributor.DoesNotExist):
+            pass
+        return others.exclude(cid__in=skip)
+
     def clean(self):
         super().clean()
         if self.start and self.end and self.end <= self.start:
@@ -432,6 +529,320 @@ class WorkBlock(ProvenancedRecord):
             value = getattr(self, name)
             if value is not None and not 1 <= value <= 5:
                 raise ValidationError(f"{name} must be between 1 and 5.")
+        if self.contributor_id and isinstance(self.start, datetime.datetime) and isinstance(self.end, datetime.datetime):
+            clash = self.overlapping().first()
+            if clash is not None:
+                tz = self.contributor.tzinfo
+                s, e = clash.start.astimezone(tz), clash.end.astimezone(tz)
+                raise ValidationError(
+                    f"Overlaps work block {s:%Y-%m-%d %H:%M}-{e:%H:%M} {self.contributor.timezone} "
+                    f"({clash.cid[:12]}); correct that block instead of adding an overlapping one."
+                )
+
+    def save(self, *args, **kwargs):
+        """Serializes the overlap check and insert per contributor (row lock), so two
+        concurrent overlapping blocks cannot both pass validation."""
+        if not self._state.adding:
+            return super().save(*args, **kwargs)  # raises ImmutableRecordError
+        with transaction.atomic():
+            Contributor.objects.select_for_update().get(pk=self.contributor_id)
+            super().save(*args, **kwargs)
+
+class DiscomfortCheck(ProvenancedRecord):
+    """A quick discomfort rating. sharp_or_numb is a stop signal, not a score."""
+
+    record_kind = "discomfort_check"
+
+    class Area(models.TextChoices):
+        NECK = "neck"
+        SHOULDER = "shoulder"
+        WRIST = "wrist"
+        HIP = "hip"
+        LOW_BACK = "low_back"
+        OTHER = "other"
+
+    class Trigger(models.TextChoices):
+        END_OF_COMMUTE = "end_of_commute"
+        END_OF_MEETING = "end_of_meeting"
+        END_OF_BLOCK = "end_of_block"
+        STANDING_LONG = "standing_long"
+        OTHER = "other"
+
+    class Countermove(models.TextChoices):
+        NONE = "none"
+        HIP_FLEXOR = "hip_flexor"
+        CHIN_TUCK_PULLAPART = "chin_tuck_pullapart"
+        WRIST_MOBILITY = "wrist_mobility"
+        DEAD_HANG = "dead_hang"
+        CALF_WEIGHT_SHIFT = "calf_weight_shift"
+        WALK = "walk"
+        OTHER = "other"
+
+    at = models.DateTimeField()
+    area = models.CharField(max_length=16, choices=Area.choices)
+    score = models.PositiveSmallIntegerField(validators=[MaxValueValidator(10)])
+    trigger = models.CharField(max_length=16, choices=Trigger.choices)
+    countermove = models.CharField(max_length=24, choices=Countermove.choices, default=Countermove.NONE)
+    sharp_or_numb = models.BooleanField(
+        default=False, help_text="Sharp pain or numbness: stop the block and get it checked by a professional."
+    )
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-at"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(score__lte=10), name="discomfortcheck_score_0_10"),
+        ]
+
+    def __str__(self):
+        return f"{self.area} {self.score} {self.at:%Y-%m-%d %H:%M} {self.cid[:12]}"
+
+
+class Reset(ProvenancedRecord):
+    """A short reset between work blocks, bracketed by two mini-probes.
+
+    before_probe_cid / after_probe_cid are plain CID strings (same rule as
+    Supersession). kind "none" is the control condition.
+    """
+
+    record_kind = "reset"
+
+    class Kind(models.TextChoices):
+        WALK = "walk"
+        COLD_SHOWER = "cold_shower"
+        DEAD_HANG_MOBILITY = "dead_hang_mobility"
+        BREATHING = "breathing"
+        NAP = "nap"
+        NONE = "none"
+
+    at = models.DateTimeField()
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    duration_min = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(240)])
+    before_probe_cid = models.CharField(max_length=128, help_text="CID of the mini_puzzle session taken before.")
+    after_probe_cid = models.CharField(max_length=128, help_text="CID of the mini_puzzle session taken after.")
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-at"]
+
+    def __str__(self):
+        return f"{self.kind} {self.at:%Y-%m-%d %H:%M} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        if not (self.contributor_id and isinstance(self.at, datetime.datetime)):
+            return
+        errors = {}
+        for name, side in (("before_probe_cid", "before"), ("after_probe_cid", "after")):
+            cid = getattr(self, name)
+            if not cid:
+                continue  # required-field error comes from field validation
+            session = ProbeSession.objects.current().filter(cid=cid).first()
+            if session is None:
+                errors[name] = "Must be the CID of a current probe session."
+            elif session.contributor_id != self.contributor_id:
+                errors[name] = "Must be a probe session of the same contributor."
+            elif session.kind != ProbeSession.Kind.MINI_PUZZLE:
+                errors[name] = "Must be a mini_puzzle session."
+            elif side == "before" and not session.started_at < self.at:
+                errors[name] = "The before probe must start before the reset."
+            elif side == "after" and not session.started_at > self.at:
+                errors[name] = "The after probe must start after the reset."
+        if errors:
+            raise ValidationError(errors)
+
+
+class WeeklyCheck(ProvenancedRecord):
+    """Weekly self-rated burnout check. Only the instrument name and score are
+    stored; questionnaire item text is never stored or shipped."""
+
+    record_kind = "weekly_check"
+
+    week_start = models.DateField(help_text="Local Monday of the week.")
+    instrument = models.CharField(max_length=100, help_text="Name of the questionnaire used.")
+    score = models.DecimalField(max_digits=6, decimal_places=2, validators=[MinValueValidator(0)])
+    scale_max = models.DecimalField(max_digits=6, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-week_start"]
+
+    def __str__(self):
+        return f"{self.instrument} {self.week_start} {self.score}/{self.scale_max} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.week_start, datetime.date) and self.week_start.weekday() != 0:
+            raise ValidationError({"week_start": "week_start must be a Monday."})
+        if self.instrument is not None and not self.instrument.strip():
+            raise ValidationError({"instrument": "Name the questionnaire used."})
+        try:
+            score, scale_max = Decimal(str(self.score)), Decimal(str(self.scale_max))
+        except (InvalidOperation, TypeError, ValueError):
+            return  # field validation reports it
+        if score.is_finite() and scale_max.is_finite() and score > scale_max:
+            raise ValidationError({"score": "score cannot exceed scale_max."})
+
+
+RATING_0_3 = [MinValueValidator(0), MaxValueValidator(3)]
+
+
+class TrainingSession(ProvenancedRecord):
+    """A strength or conditioning session (RP-style programming fields)."""
+
+    record_kind = "training_session"
+    OMIT_IF_NULL = ("soreness",)  # added for the muscle estimate (025 Part C)
+
+    class Location(models.TextChoices):
+        GYM = "gym"
+        HOME = "home"
+        OTHER = "other"
+
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+    program = models.CharField(max_length=100, blank=True, help_text='Free text, e.g. "RP Hypertrophy".')
+    mesocycle = models.CharField(max_length=100, blank=True)
+    meso_week = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
+    is_deload = models.BooleanField(default=False)
+    location = models.CharField(max_length=8, choices=Location.choices, null=True, blank=True)
+    session_rpe = models.DecimalField(
+        max_digits=3, decimal_places=1, null=True, blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(10)],
+    )
+    notes = models.TextField(blank=True)
+    soreness = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(10)],
+                                                help_text="Overall soreness before the session, 0-10.")
+
+    class Meta:
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        label = self.program or "session"
+        return f"{label} {self.started_at:%Y-%m-%d %H:%M} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.started_at, datetime.datetime) and isinstance(self.ended_at, datetime.datetime):
+            if self.ended_at <= self.started_at:
+                raise ValidationError({"ended_at": "ended_at must be after started_at."})
+
+
+def normalize_exercise(value):
+    """Lower case, trimmed, inner whitespace collapsed: "  Bench  Press " -> "bench press"."""
+    return " ".join(value.split()).lower() if isinstance(value, str) else value
+
+
+class TrainingSet(ProvenancedRecord):
+    """One set of a TrainingSession, referenced by the session's CID.
+
+    joint_pain >= 2 is a stop signal (same wording as discomfort).
+    """
+
+    record_kind = "training_set"
+    STOP_JOINT_PAIN = 2
+    # Added for the muscle estimate (025 Part C); null = not recorded, left out of the CID.
+    OMIT_IF_NULL = ("side", "rpe", "tempo", "rest_s")
+
+    class Side(models.TextChoices):
+        LEFT = "L"
+        RIGHT = "R"
+        BILATERAL = "bilateral"
+
+    class MuscleGroup(models.TextChoices):
+        CHEST = "chest"
+        BACK = "back"
+        SHOULDERS = "shoulders"
+        BICEPS = "biceps"
+        TRICEPS = "triceps"
+        QUADS = "quads"
+        HAMSTRINGS = "hamstrings"
+        GLUTES = "glutes"
+        CALVES = "calves"
+        ABS = "abs"
+        FOREARMS = "forearms"
+        FULL_BODY = "full_body"
+        OTHER = "other"
+
+    session_cid = models.CharField(max_length=128, help_text="CID of the TrainingSession.")
+    order = models.PositiveSmallIntegerField(validators=[MinValueValidator(1)])
+    exercise = models.CharField(max_length=100)
+    muscle_group = models.CharField(max_length=12, choices=MuscleGroup.choices)
+    load_kg = models.DecimalField(
+        max_digits=5, decimal_places=1, null=True, blank=True, validators=[MinValueValidator(0)]
+    )
+    reps = models.PositiveSmallIntegerField(validators=[MaxValueValidator(1000)])
+    rir = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(10)],
+                                           help_text="Reps in reserve.")
+    pump = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING_0_3)
+    soreness_before = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING_0_3)
+    joint_pain = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING_0_3)
+    joint_pain_area = models.CharField(max_length=16, choices=DiscomfortCheck.Area.choices, null=True, blank=True)
+    notes = models.TextField(blank=True)
+    side = models.CharField(max_length=9, choices=Side.choices, null=True, blank=True,
+                            help_text="L or R for a one-sided set; bilateral (or empty) for both sides.")
+    rpe = models.DecimalField(max_digits=3, decimal_places=1, null=True, blank=True,
+                              validators=[MinValueValidator(0), MaxValueValidator(10)])
+    tempo = models.CharField(max_length=16, null=True, blank=True, help_text='e.g. "3-1-1-0".')
+    rest_s = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(3600)])
+
+    # CID of the set this one corrects (set by the correction path); not a field.
+    replaces_cid = None
+
+    class Meta:
+        ordering = ["session_cid", "order"]
+
+    def __str__(self):
+        return f"{self.order}. {self.exercise} {self.reps} reps {self.cid[:12]}"
+
+    def normalize(self):
+        self.exercise = normalize_exercise(self.exercise)
+
+    def compute_cid(self):
+        self.normalize()
+        return super().compute_cid()
+
+    def validate(self):
+        self.normalize()
+        super().validate()
+
+    @property
+    def is_stop_signal(self):
+        return self.joint_pain is not None and self.joint_pain >= self.STOP_JOINT_PAIN
+
+    def clean(self):
+        super().clean()
+        if self.joint_pain_area and self.joint_pain is None:
+            raise ValidationError({"joint_pain": "Give a joint pain score (0-3) when a joint-pain area is set."})
+        if not self.contributor_id or not self.session_cid:
+            return
+        session = TrainingSession.objects.current().filter(cid=self.session_cid).first()
+        if session is None:
+            raise ValidationError({"session_cid": "Must be the CID of a current training session."})
+        if session.contributor_id != self.contributor_id:
+            raise ValidationError({"session_cid": "Must be a training session of the same contributor."})
+        if self.order:
+            skip = {self.replaces_cid} if self.replaces_cid else set()
+            try:
+                skip.add(self.compute_cid())
+            except (ValidationError, Contributor.DoesNotExist):
+                pass
+            # Sets attached to earlier versions of this session belong to it too.
+            lineage = Lineage(self.contributor_id).members(session.cid)
+            clash = (TrainingSet.objects.current()
+                     .filter(session_cid__in=lineage, order=self.order).exclude(cid__in=skip).first())
+            if clash is not None:
+                raise ValidationError(
+                    {"order": f"Set {self.order} already exists in this session ({clash.cid[:12]}); correct it instead."}
+                )
+
+    def save(self, *args, **kwargs):
+        """Serializes the order check and insert per contributor (row lock)."""
+        if not self._state.adding:
+            return super().save(*args, **kwargs)  # raises ImmutableRecordError
+        with transaction.atomic():
+            Contributor.objects.select_for_update().get(pk=self.contributor_id)
+            super().save(*args, **kwargs)
+
 
 class ProbeBaseline(models.Model):
     """Owner-set baseline window for one probe kind.
@@ -460,3 +871,171 @@ class ProbeBaseline(models.Model):
             raise ValidationError({"kind": "module sessions are not scored, so they have no baseline."})
         if self.start and self.end and self.end <= self.start:
             raise ValidationError({"end": "end must be after start."})
+
+
+# --- dtom (browser twin) data, 027 Part A ---------------------------------------------------------
+# Estimates from the owner's own cameras; stored exactly as dtom sent them (nulls stay null), checked
+# against the contract in twin_metrics/dtom.py. Owner-only: no grants are created for them.
+
+def _dtom_check(check, value, field):
+    from twin_metrics.dtom import DtomError
+
+    try:
+        return check(value)
+    except DtomError as exc:
+        raise ValidationError({field: str(exc)})
+
+
+class TwinCapture(ProvenancedRecord):
+    """One dtom session export (nymbus.twin_capture.v1), without its posture samples (those are
+    PostureSample records pointing here). `raw` keeps every other field as given, unknown ones too."""
+
+    record_kind = "twin_capture"
+
+    source = models.CharField(max_length=16, default="dtom")
+    exported_at = models.DateTimeField()
+    sample_count = models.PositiveIntegerField()
+    raw = models.JSONField(help_text="The export as given, minus posture_samples_v0.")
+
+    class Meta:
+        ordering = ["-exported_at"]
+
+    def __str__(self):
+        return f"dtom capture {self.exported_at:%Y-%m-%d %H:%M} ({self.sample_count} samples) {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.dtom import check_capture
+
+        if isinstance(self.raw, dict):
+            exported = _dtom_check(check_capture, {**self.raw, "posture_samples_v0": []}, "raw")
+            if isinstance(self.exported_at, datetime.datetime) and exported != self.exported_at:
+                raise ValidationError({"exported_at": "must equal raw.exported_at"})
+        else:
+            raise ValidationError({"raw": "must be a JSON object"})
+
+
+class PostureSample(ProvenancedRecord):
+    """One posture sample of a dtom capture, as given (label, at, frames, angles, measures, load, look...)."""
+
+    record_kind = "posture_sample"
+
+    capture_cid = models.CharField(max_length=128, help_text="CID of the TwinCapture it came from.")
+    index = models.PositiveIntegerField(help_text="Position in the capture's posture_samples_v0.")
+    label = models.CharField(max_length=100)
+    at = models.DateTimeField()
+    data = models.JSONField(help_text="The sample as given.")
+
+    class Meta:
+        ordering = ["at"]
+
+    def __str__(self):
+        return f"posture {self.label} {self.at:%Y-%m-%d %H:%M} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.dtom import check_sample
+
+        _dtom_check(lambda d: check_sample(d, "sample"), self.data, "data")
+        if isinstance(self.data, dict) and (self.data.get("label") != self.label):
+            raise ValidationError({"label": "must equal data.label"})
+        if not self.contributor_id or not self.capture_cid:
+            return
+        capture = TwinCapture.objects.filter(cid=self.capture_cid).first()
+        if capture is None or capture.contributor_id != self.contributor_id:
+            raise ValidationError({"capture_cid": "Must be a twin capture of the same contributor."})
+
+
+class WearableDay(ProvenancedRecord):
+    """One day from the watch (nymbus.wearable_day.v1, 031 Part C), from Samsung Health's
+    "Download personal data" export. The night is the sleep that ended on `date` (local). Everything
+    the export does not contain is null; nothing is derived or filled in. Re-import supersedes the date."""
+
+    record_kind = "wearable_day"
+    SCHEMA = "nymbus.wearable_day.v1"
+
+    date = models.DateField()
+    source = models.CharField(max_length=16, default="samsung_health")
+    sleep_start = models.DateTimeField(null=True, blank=True)
+    sleep_end = models.DateTimeField(null=True, blank=True)
+    sleep_total_min = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(1440)])
+    stages_min = models.JSONField(null=True, blank=True, help_text="awake/light/deep/rem minutes, when exported.")
+    resting_hr = models.PositiveSmallIntegerField(null=True, blank=True,
+                                                  validators=[MinValueValidator(20), MaxValueValidator(150)])
+    hrv_ms = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True,
+                                 validators=[MinValueValidator(0)])
+    steps = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-date"]
+
+    def __str__(self):
+        return f"watch day {self.date} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.sleep_start, datetime.datetime) and isinstance(self.sleep_end, datetime.datetime):
+            if self.sleep_end <= self.sleep_start:
+                raise ValidationError({"sleep_end": "must be after sleep_start"})
+        if self.stages_min is not None:
+            ok = isinstance(self.stages_min, dict) and set(self.stages_min) <= {"awake", "light", "deep", "rem"} and all(
+                isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in self.stages_min.values())
+            if not ok:
+                raise ValidationError({"stages_min": "minutes per stage (awake, light, deep, rem)"})
+
+
+class Erasure(models.Model):
+    """The owner erased dtom records (031 Part A): the one explicit exception to immutability.
+
+    Append-only (model and database). Records who, when, which kind, the time window and how many;
+    never the content or the CIDs of what was erased.
+    """
+
+    contributor = models.ForeignKey(Contributor, on_delete=models.PROTECT)
+    at = models.DateTimeField(auto_now_add=True)
+    kind = models.CharField(max_length=32)
+    since = models.DateTimeField()
+    until = models.DateTimeField()
+    count = models.PositiveIntegerField()
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-at"]
+
+    def __str__(self):
+        return f"erased {self.count} {self.kind} {self.since:%Y-%m-%d %H:%M}-{self.until:%Y-%m-%d %H:%M}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ImmutableRecordError("Erasure events are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableRecordError("Erasure events cannot be deleted.")
+
+
+class TwinMinute(ProvenancedRecord):
+    """One minute of dtom summary (nymbus.twin_minute.v1), as given. Received live in 027 Part B."""
+
+    record_kind = "twin_minute"
+
+    source = models.CharField(max_length=16)
+    t_start = models.DateTimeField()
+    t_end = models.DateTimeField()
+    data = models.JSONField(help_text="The minute document as given.")
+
+    class Meta:
+        ordering = ["-t_start"]
+
+    def __str__(self):
+        return f"dtom minute {self.t_start:%Y-%m-%d %H:%M} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.dtom import check_minute
+
+        start, end = _dtom_check(check_minute, self.data, "data") or (None, None)
+        if isinstance(self.data, dict) and (start != self.t_start or end != self.t_end
+                                            or self.data.get("source") != self.source):
+            raise ValidationError("source, t_start and t_end must equal the document's.")

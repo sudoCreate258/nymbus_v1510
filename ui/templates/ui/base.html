@@ -1,0 +1,40 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Twin{% endblock %}</title>
+<meta name="theme-color" content="#0b5cad">
+<link rel="manifest" href="{% url 'ui:manifest' %}">
+<link rel="apple-touch-icon" href="{% static 'ui/icon-192.png' %}">
+<link rel="stylesheet" href="{% static 'ui/app.css' %}">
+<script src="{% static 'ui/offline.js' %}" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <span class="brand">Twin</span>
+  {% if user.is_authenticated %}
+  <nav aria-label="Main">
+    <a href="{% url 'ui:home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>Today</a>
+    <a href="{% url 'ui:checkin_index' %}"{% if request.resolver_match.url_name == 'checkin_index' or request.resolver_match.url_name == 'checkin' %} aria-current="page"{% endif %}>Check in</a>
+    <a href="{% url 'ui:trends' %}"{% if request.resolver_match.url_name == 'trends' %} aria-current="page"{% endif %}>Trends</a>
+    <a href="{% url 'ui:recent' %}"{% if request.resolver_match.url_name == 'recent' %} aria-current="page"{% endif %}>Recent</a>
+    <a href="{% url 'ui:modules' %}"{% if request.resolver_match.url_name == 'modules' %} aria-current="page"{% endif %}>Modules</a>
+    <a href="{% url 'ui:permissions' %}"{% if request.resolver_match.url_name == 'permissions' or request.resolver_match.url_name == 'revoke' %} aria-current="page"{% endif %}>Permissions</a>
+    <a href="{% url 'ui:statement' %}"{% if request.resolver_match.url_name == 'statement' %} aria-current="page"{% endif %}>Statement</a>
+    <a href="{% url 'ui:twin' %}"{% if request.resolver_match.url_name == 'twin' %} aria-current="page"{% endif %}>Posture</a>
+    <a href="{% url 'ui:body' %}"{% if request.resolver_match.url_name == 'body' %} aria-current="page"{% endif %}>Body</a>
+    <a href="{% url 'ui:provenance' %}"{% if request.resolver_match.url_name == 'provenance' %} aria-current="page"{% endif %}>Provenance</a>
+    <form method="post" action="{% url 'ui:logout' %}" class="inline" data-logout>{% csrf_token %}<button type="submit" class="link">Log out</button></form>
+  </nav>
+  {% endif %}
+</header>
+<main id="main">
+<p id="queue-status" class="msg msg-warning" role="status" hidden></p>
+{% if messages %}<div class="messages" role="status">{% for m in messages %}<p class="msg msg-{{ m.tags }}">{{ m }}</p>{% endfor %}</div>{% endif %}
+{% block content %}{% endblock %}
+</main>
+<footer><p>{{ disclaimer|default:"Load gauge, not a medical assessment." }}</p></footer>
+</body>
+</html>

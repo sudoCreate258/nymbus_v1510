@@ -1,53 +1,23 @@
-import datetime
 from collections import Counter
 
 import yaml
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django.utils.dateparse import parse_datetime
 
-from core.models import Contributor, DailySnapshot
+from core.models import IDENTITY_FIELDS, Contributor, DailySnapshot
 from core.services import CREATED, SKIPPED, SUPERSEDED, record_snapshot
+from core.services.common import describe, localize
 
 ALLOWED_KEYS = {
     f.name
     for f in DailySnapshot._meta.concrete_fields
-    if not f.primary_key and f.name not in {"cid", "contributor", "created_at"}
+    if not f.primary_key and f.name not in IDENTITY_FIELDS
 }
 REQUIRED_KEYS = {"date", "source"}
 DATETIME_KEYS = {
     f.name for f in DailySnapshot._meta.concrete_fields if f.get_internal_type() == "DateTimeField"
 } - {"created_at"}
-
-
-def localize(value, tz, name="datetime"):
-    """Aware datetime in UTC. Offset-less values are read in the contributor's time zone."""
-    if isinstance(value, str):
-        parsed = parse_datetime(value)
-        if parsed is None:
-            raise ValidationError(f"Not a datetime: {value!r}")
-        value = parsed
-    if not isinstance(value, datetime.datetime):
-        raise ValidationError(f"Not a datetime: {value!r}")
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=tz)
-        # Different offsets for fold=0 and fold=1 mean the local time is ambiguous (clocks
-        # go back) or does not exist (clocks go forward). Never pick silently.
-        if value.replace(fold=0).utcoffset() != value.replace(fold=1).utcoffset():
-            raise ValidationError(
-                {name: f"{value:%Y-%m-%d %H:%M} is ambiguous or does not exist in {tz.key} (DST); "
-                       "give an explicit UTC offset."}
-            )
-    return value.astimezone(datetime.timezone.utc)
-
-
-
-def describe(exc):
-    """Error text that names the field when the error is per-field."""
-    if hasattr(exc, "error_dict"):
-        return "; ".join(f"{name}: {' '.join(msgs)}" for name, msgs in exc.message_dict.items())
-    return "; ".join(exc.messages)
 
 
 class Command(BaseCommand):

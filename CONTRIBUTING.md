@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping with nba_smartboy. This project handles personal health data, so keep real data out of commits, issues, and PRs.
+Thanks for helping with nymbus_v1510. This project handles personal health data, so keep real data out of commits, issues, and PRs.
 
 ## Who can contribute
 Outside code contributions are not open until the worker co-op stage. Until then, please do not send code PRs.
@@ -40,6 +40,19 @@ docker compose exec web pytest
 
 Tests must pass before you open a PR. CI runs the same suite (`.github/workflows/ci.yml`).
 
+### Local CI gate
+
+The local gate runs the same checks as CI (`pytest -q` and `makemigrations --check --dry-run`) in Docker and records the result in `.agents/ci-local-last.txt`:
+
+```powershell
+powershell -File scripts/ci-local.ps1     # or: sh scripts/ci-local.sh
+powershell -File scripts/install-hooks.ps1  # once: refuse a push unless the gate passes
+```
+
+The pre-push hook refuses to push with uncommitted changes, so the gate tests exactly what is pushed. GitHub Actions is the second gate. When it is unavailable, a PR may merge into `develop` on a green local gate; the PR description says so and gives the gate result. Push in batches, not after every commit.
+
+Test fixtures use synthetic values only, never real personal data.
+
 ## Pull request process
 
 1. Branch from `develop` and keep the change focused.
@@ -48,6 +61,14 @@ Tests must pass before you open a PR. CI runs the same suite (`.github/workflows
 4. Open a PR against `develop` and fill in the template.
 5. Wait for CI and review from a code owner (see `.github/CODEOWNERS`).
 6. Record notable design choices in `docs/DECISIONS.md`.
+
+### Automated semantic review (credit budget)
+
+Kiro's semantic review runs **once per PR**, as a **single pass on one cheap model**: the
+`semantic_reviewer` agent launched alone (`agent://semantic_reviewer`, model Auto), never the
+multi-model recipe and never Opus. It reads the PR diff from a file (`git diff --output=...`). If it
+has not reported within **30 minutes** it is stopped and the PR goes ahead on the local gate and CI
+alone (noted in the PR). It is re-run only when the code changed materially after it.
 
 ## Conduct and security
 
