@@ -1,0 +1,2 @@
+switch,clients,pattern,bw_mbit,latency_ms,model_bytes,rounds,bytes_on_wire,server_link_bytes,round_s_mean,round_s_max,probe_mbit,probe_rtt_ms
+linux-bridge,4,star,100,20,1000000,3,24717444,24717320,0.7783644199371338,0.9161860942840576,86.4,40.1
