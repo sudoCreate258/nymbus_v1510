@@ -82,7 +82,14 @@ def day_view(contributor, day):
     for d in docs:
         latest.update({k: d[k] for k in EXTRA_KEYS if k in d})
     extras = [{"key": k, "value": json.dumps(latest[k], sort_keys=True)} for k in EXTRA_KEYS if k in latest]
-    return {"day": day, "summary": s, "extras": extras, "sitting": _fmt(s["sitting_min"], 0),
+    from core.models import WearableDay
+
+    night = WearableDay.objects.current().filter(contributor=contributor, date=day).first()
+    sleep = None
+    if night is not None and night.sleep_total_min is not None:
+        sleep = f"{night.sleep_total_min // 60} h {night.sleep_total_min % 60} min"
+    return {"day": day, "summary": s, "extras": extras, "night": night, "night_sleep": sleep,
+            "sitting": _fmt(s["sitting_min"], 0),
             "blinks": _fmt(s["blinks_per_min"]),
             "screen": _fmt(s["screen_pct"], 0), "regions": regions, "rows": rows,
             "hidden_rows": max(0, len(minutes) - MAX_ROWS), "samples": samples}

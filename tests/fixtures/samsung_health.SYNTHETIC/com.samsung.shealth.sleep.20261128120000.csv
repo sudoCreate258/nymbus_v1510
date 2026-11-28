@@ -1,0 +1,5 @@
+com.samsung.shealth.sleep,6311007,3
+com.samsung.health.sleep.start_time,com.samsung.health.sleep.end_time,com.samsung.health.sleep.time_offset,com.samsung.health.sleep.datauuid,comment,
+2026-11-27 03:30:00.000,2026-11-27 11:00:00.000,UTC-0500,synthetic-night-1,SYNTHETIC not a person,
+2026-11-28 04:10:00.000,2026-11-28 11:40:00.000,UTC-0500,synthetic-night-2,SYNTHETIC not a person,
+2026-11-28 18:00:00.000,2026-11-28 18:30:00.000,UTC-0500,synthetic-nap,SYNTHETIC nap (shorter; not the night),

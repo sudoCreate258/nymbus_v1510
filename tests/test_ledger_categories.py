@@ -16,7 +16,7 @@ def test_every_data_kind_has_exactly_one_category():
 def test_owners_core_first_then_modules():
     cats = {c["id"]: c for c in categories()}
     assert [c["id"] for c in categories()][:2] == ["daily_metrics", "wellbeing"]
-    assert cats["daily_metrics"]["owner"] == CORE and cats["daily_metrics"]["kinds"] == ["daily_snapshot"]
+    assert cats["daily_metrics"]["owner"] == CORE and cats["daily_metrics"]["kinds"] == ["daily_snapshot", "wearable_day"]
     assert cats["probes"]["owner"] == "probes"
     assert cats["work"] == {**cats["work"], "owner": "zone", "kinds": ["work_block", "reset"]}
     assert cats["training"]["kinds"] == ["training_session", "training_set"]
