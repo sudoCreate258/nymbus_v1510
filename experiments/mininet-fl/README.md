@@ -18,12 +18,18 @@ Options: `--clients 4,16,32`, `--patterns star,edge,star-q8,star-topk`, `--bw 10
 
 ## Shaping check (036)
 
-- **Probe before each run.** After `net.start()`, `iperf3` (2 s, `c0` -> `root`) and `ping -c 3` must show
-  0.70-1.10 x `bw` and a minimum RTT of at least 0.9 x 2 x `latency`. Otherwise the run goes to
+- **Probe before each run.** After `net.start()`, `iperf3 -u -b <1.2 x bw>` (UDP, 2 s, `c0` -> `root`) must
+  arrive at 0.85-1.15 x `bw` (above: shaping off; below: link broken), and `ping -c 3` must show a minimum
+  RTT of at least 0.9 x 2 x `latency`. UDP rather than TCP, so TCP slow start at long RTTs does not decide
+  the result (037). Otherwise the run goes to
   `rejected.csv` with a `reason` (`probe: 812 Mbit/s > 110`), the net is cleaned up (`mn -c`) and the config
   retried once; a second reject leaves it out of the results CSV. Results rows get `probe_mbit` and
   `probe_rtt_ms`. The old `e1.csv` has no probe columns and is not rewritten: new runs need a new `--out`.
-  Tested on one config: `results/probe-test.csv` (4 clients, star, 100 Mbit/s, 20 ms: 86.4 Mbit/s, 40.1 ms).
+  Probe tests in `results/probe-test.csv`: row 1 is the earlier TCP probe (4 clients, star, 100 Mbit/s,
+  20 ms: 86.4 Mbit/s, 40.1 ms); rows 2-3 are the UDP probe on the same config (95.3 Mbit/s, 40.3 ms) and on
+  16 clients, star-q8, 100 Mbit/s, 100 ms (88.6 Mbit/s, 200.3 ms). All accepted.
+- **Host kernel modules.** Mininet's `tc` (htb, netem) and the Linux bridges load kernel modules on the host;
+  this is accepted for this experiment. `--switch linux-bridge` avoids loading Open vSwitch.
 - **Minimum round time.** `python experiments/mininet-fl/check_floor.py` prints, per row of `e1.csv` and
   `rejected.csv`, `floor = (server_link_bytes / rounds / 2) x 8 / bw + 2 x latency`, the measured round time,
   the ratio and PASS/FAIL, and exits 1 on any FAIL in `e1.csv`. Half the bytes because tc shapes each
