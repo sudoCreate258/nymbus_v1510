@@ -729,6 +729,9 @@ async function makeDetector(){
 const OBJ_KIND={'cell phone':'phone',laptop:'laptop',keyboard:'desk',mouse:'desk','dining table':'desk',tv:'desk',cup:'drink',bottle:'drink','wine glass':'drink',
   bowl:'food',sandwich:'food',banana:'food',apple:'food',orange:'food',pizza:'food',donut:'food',cake:'food','hot dog':'food',broccoli:'food',carrot:'food',book:'tablet'};
 const seenObj={};const live=k=>seenObj[k]&&performance.now()-seenObj[k].t<4000;
+// a skeleton the model invented (e.g. a camera that sees only your legs and fits a whole body onto them): shoulders must sit well above hips
+function plausible(lm){const sh=(lm[11].y+lm[12].y)/2,hp=(lm[23].y+lm[24].y)/2,kn=(lm[25].y+lm[26].y)/2;
+  const torso=hp-sh,thigh=Math.abs(kn-hp);return torso>.08&&torso>.6*thigh;}
 function detectObjects(c,now){
   if(!c.od||!($('autoProps').checked||$('blurOthers')?.checked))return;let r;try{r=c.od.detectForVideo(c.video,now);}catch(e){return;}
   const people=[];
@@ -749,7 +752,9 @@ function detectObjects(c,now){
     return mine.length&&inn>=Math.max(1,mine.length*.4);};
   const area=([a,b2,cc,d2])=>(cc-a)*(d2-b2),meBox=people.filter(isMe).sort((p,q)=>area(q)-area(p))[0],biggest=[...people].sort((p,q)=>area(q)-area(p))[0];
   const iou=(p,q)=>{const ix=Math.max(0,Math.min(p[2],q[2])-Math.max(p[0],q[0])),iy=Math.max(0,Math.min(p[3],q[3])-Math.max(p[1],q[1])),I=ix*iy;return I/((area(p)+area(q)-I)||1);};
-  const cand=mine.length<3?[]:people.filter(p=>p!==meBox&&p!==biggest&&!isMe(p)&&!(meBox&&iou(p,meBox)>.25));   // the biggest box is never covered: you are nearest the camera   // a box sharing much of yours is part of you (arm, leg), not someone else
+  const inside=(p,q)=>{const ix=Math.max(0,Math.min(p[2],q[2])-Math.max(p[0],q[0])),iy=Math.max(0,Math.min(p[3],q[3])-Math.max(p[1],q[1]));return ix*iy/(area(p)||1);};   // share of p that lies inside q
+  const trusted=lm&&[11,12,23,24].every(i=>(lm[i].visibility??0)>.6)&&plausible(lm);   // only a camera that clearly sees your torso may decide who is 'not you'
+  const cand=!trusted||mine.length<3?[]:people.filter(p=>p!==meBox&&p!==biggest&&!isMe(p)&&!(meBox&&iou(p,meBox)>.25)&&!(biggest&&inside(p,biggest)>.5));   // a box mostly inside the biggest one is part of you (a leg, an arm)   // the biggest box is never covered: you are nearest the camera   // a box sharing much of yours is part of you (arm, leg), not someone else
   const prev=c.othersCand||[],prev2=c.othersCand2||[];c.othersCand2=prev;c.othersCand=cand;
   c.others={t:performance.now(),boxes:cand.filter(p=>prev.some(q=>iou(p,q)>.3)&&prev2.some(q=>iou(p,q)>.3))};   // three detection passes in a row (~3 s)   // cover only someone seen in two detection passes in a row (no flicker on furniture or posters)
 }
@@ -872,6 +877,7 @@ function loopBody(){
       }
       const vis=img.reduce((a,p)=>a+(p.visibility??1),0)/img.length;
       if(c.boost>=3&&vis<.65)continue;   // a near-black picture invents skeletons: ignore weak ones
+      if(!plausible(img))img=img.map((q,j)=>j<25?{...q,visibility:0}:q);   // invented torso (camera sees only legs): keep its legs, drop the rest
       views.push({c,img,world,vis,...camAngles(world,img)});
       if(c.key===(primary||'A'))framingHint(c,img);
     }
