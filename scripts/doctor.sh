@@ -72,8 +72,9 @@ dev=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){p
 [ -n "$src" ] && ok "LAN address $src via $dev (for the phone: NYMBUS_LAN_IP=$src, TWIN_HTTPS_HOST=$src)" || warn "no default route (offline?)"
 case "$dev" in docker*|br-*|tun*|wg*|tailscale*) warn "default route goes through $dev (VPN/Docker), phones won't reach $src";; esac
 for p in 8000 8443 8765; do
-  who=$(ss -ltnp 2>/dev/null | awk -v p=":$p" '$4 ~ p"$" {print $NF; exit}')
-  [ -n "$who" ] && ok "port $p listening ${who}" || printf '  -     port %s free\n' "$p"
+  # $4 is the local address; the process column only appears with permission, so it's optional.
+  who=$(ss -ltnp 2>/dev/null | awk -v p=":$p" '$4 ~ p"$" {u=""; if ($NF ~ /users:/) u=" " $NF; print $4 u; exit}')
+  [ -n "$who" ] && ok "port $p listening on ${who}" || printf '  -     port %s free\n' "$p"
 done
 warn "dtom's phone server and the twin's web-https both use port 8443: run one at a time"
 if command -v ufw >/dev/null && sudo -n true 2>/dev/null; then
