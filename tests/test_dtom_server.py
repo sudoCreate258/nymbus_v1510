@@ -1,0 +1,129 @@
+"""dtom pairing server (apps/dtom/server.py): pairing, landmark validation, timing fields, and the
+PC-only / never-served paths. Stdlib only; no database, no browser, no certificate."""
+import importlib.util
+import json
+import socket
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+SERVER = Path(__file__).resolve().parent.parent / "apps" / "dtom" / "server.py"
+
+
+@pytest.fixture
+def srv():
+    spec = importlib.util.spec_from_file_location("dtom_server_under_test", SERVER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # fresh module: fresh pairing code and an empty PHONES table
+    mod.IP = "192.0.2.10"  # set by __main__ in real runs
+    servers = []
+
+    def start(port=0):
+        s = ThreadingHTTPServer(("127.0.0.1", port), mod.Handler)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        servers.append(s)
+        return f"http://127.0.0.1:{s.server_address[1]}"
+
+    mod.start = start
+    yield mod
+    for s in servers:
+        s.shutdown()
+        s.server_close()
+
+
+def call(url, body=None, raw=None):
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        text = e.read()
+        try:
+            return e.code, json.loads(text)
+        except ValueError:
+            return e.code, None
+
+
+def pose(n=33):
+    return {"world": [[0.1, 0.2, 0.3]] * n, "img": [[0.5, 0.5, 0.0, 0.9]] * n}
+
+
+def test_wrong_or_missing_code_is_refused(srv):
+    base = srv.start()
+    assert call(base + "/api/pair", {"code": "000000"})[0] == 403
+    assert call(base + "/api/pair", raw=b"not json")[0] == 403
+    too_big = json.dumps({"code": srv.CODE, "pad": "x" * (srv.MAX_BODY + 1)}).encode()
+    assert call(base + "/api/pair", raw=too_big)[0] == 403
+    assert srv.PHONES == {}
+
+
+def test_pairing_gives_camera_c_and_is_stable_per_phone(srv):
+    base = srv.start()
+    assert call(base + "/api/pair", {"code": srv.CODE}) == (200, {"ok": True, "cam": "C"})
+    assert call(base + "/api/pair", {"code": srv.CODE}) == (200, {"ok": True, "cam": "C"})
+    assert len(srv.PHONES) == 1
+
+
+def test_a_seventh_phone_is_refused(srv):
+    base = srv.start()
+    for i, cam in enumerate("CDEFGH"):
+        srv.PHONES[f"10.0.0.{i}"] = {"cam": cam, "last": None}
+    status, body = call(base + "/api/pair", {"code": srv.CODE})
+    assert status == 409 and "6 phones" in body["error"]
+
+
+def test_landmarks_need_pairing_and_exactly_33_numeric_points(srv):
+    base = srv.start()
+    url = base + "/api/landmarks"
+    assert call(url, {"code": srv.CODE, **pose()})[0] == 409  # not paired yet
+    call(base + "/api/pair", {"code": srv.CODE})
+    assert call(url, {"code": srv.CODE, **pose(32)})[0] == 400
+    bad = pose()
+    bad["world"][5] = ["a", "b", "c"]
+    assert call(url, {"code": srv.CODE, **bad})[0] == 400
+    assert srv.STATE["seq"] == 0  # nothing stored
+
+
+def test_landmarks_store_timing_fields_and_ignore_non_numbers(srv):
+    base = srv.start()
+    call(base + "/api/pair", {"code": srv.CODE})
+    status, body = call(base + "/api/landmarks", {"code": srv.CODE, **pose(), "facing": "user" * 10,
+                                                  "seq": 7, "t_cap": 1000.5, "off": -3, "rtt": "12"})
+    assert status == 200 and body["ok"] is True and isinstance(body["t"], float)
+    last = srv.PHONES["127.0.0.1"]["last"]
+    assert (last["seq"], last["t_cap"], last["off"], last["rtt"]) == (7, 1000.5, -3, None)
+    assert len(last["facing"]) == 12 and len(last["world"][0]) == 3 and len(last["img"][0]) == 4
+    assert last["t_recv"] > 0 and srv.STATE["seq"] == 1
+
+
+def test_pc_only_endpoints_are_refused_on_the_phone_port(srv):
+    base = srv.start()  # any port other than 8765 counts as the phone port
+    assert call(base + "/api/info")[0] == 403
+    assert call(base + "/api/stream")[0] == 403
+
+
+def test_pairing_info_on_the_pc_port(srv):
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", 8765)) == 0:
+            pytest.skip("port 8765 is in use (a dtom server is running)")
+    base = srv.start(8765)
+    srv.PHONES["10.0.0.9"] = {"cam": "D", "last": None}
+    status, body = call(base + "/api/info")
+    assert status == 200 and body["code"] == srv.CODE and body["paired"] is True
+    assert body["phone_url"] == "https://192.0.2.10:8443/phone"
+    assert body["phones"] == [{"cam": "D", "ip": "10.0.0.9", "age": None}]
+
+
+@pytest.mark.parametrize("path", ["/server.py", "/certs/", "/certs/phone.key", "/certs/phone.crt"])
+def test_source_and_certificates_are_never_served(srv, path):
+    assert call(srv.start() + path)[0] == 404
+
+
+def test_phone_page_is_served(srv):
+    with urllib.request.urlopen(srv.start() + "/phone", timeout=5) as r:
+        assert r.status == 200 and b"<html" in r.read().lower()
