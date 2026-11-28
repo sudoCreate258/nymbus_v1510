@@ -9,8 +9,8 @@ Links: every link gets the bandwidth; the one-way client-to-server latency is sp
 links on that path (star: 2 links; edge: 3 links).
 Measured: bytes sent by all hosts (bytes on the wire, counted once at the sender), bytes through the
 server's link, and the mean round time seen by the server (model out, all updates in, averaged).
-Shaping probe (036, UDP per 037): before the FL nodes start, iperf3 UDP at 1.2 x bw (2 s, c0 -> root) must
-arrive at 0.85-1.15 x bw, and ping (3, c0 -> root) must show an RTT of at least 0.9 x 2 x latency; otherwise the run is written to
+Shaping probe (036, UDP per 037, rates per 038): before the FL nodes start, iperf3 UDP at 2.0 x bw (2 s,
+c0 -> root) must arrive at 0.70-1.15 x bw, and ping (3, c0 -> root) must show an RTT of at least 0.9 x 2 x latency; otherwise the run is written to
 rejected.csv with the reason, the net is cleaned up (mn -c) and the config retried once. A second reject
 leaves the config out of the results CSV.
 """
@@ -65,11 +65,13 @@ class ProbeReject(Exception):
 
 def probe(net, bw, latency_ms):
     """iperf3 UDP received rate and ping RTT c0 -> root; raises ProbeReject unless both match the shaping.
-    UDP is sent at 1.2 x bw so the shaper, not TCP slow start, decides the received rate."""
+    UDP is sent at 2.0 x bw so the shaper, not TCP slow start, decides the received rate: shaped arrives at
+    about 1 x bw, unshaped at about 2 x. The lower bound only catches a broken link; check_floor.py covers
+    slow runs."""
     root, c0 = net.get("root"), net.get("c0")
     root.cmd("iperf3 -s -1 -D")
     time.sleep(0.5)
-    out = c0.cmd(f"iperf3 -c {root.IP()} -u -b {1.2 * bw:g}M -t 2 -J")
+    out = c0.cmd(f"iperf3 -c {root.IP()} -u -b {2.0 * bw:g}M -t 2 -J")
     root.cmd("pkill -f 'iperf3 -s' || true")  # only left over if the client failed
     try:
         mbit = json.loads(out)["end"]["sum_received"]["bits_per_second"] / 1e6
@@ -80,8 +82,8 @@ def probe(net, bw, latency_ms):
     mbit, rtt_ms = round(mbit, 1), (round(rtt_ms, 1) if rtt_ms is not None else None)
     if mbit > 1.15 * bw:
         raise ProbeReject(f"probe: {mbit:.0f} Mbit/s > {1.15 * bw:.0f}", mbit, rtt_ms)
-    if mbit < 0.85 * bw:
-        raise ProbeReject(f"probe: {mbit:.0f} Mbit/s < {0.85 * bw:.0f}", mbit, rtt_ms)
+    if mbit < 0.70 * bw:
+        raise ProbeReject(f"probe: {mbit:.0f} Mbit/s < {0.70 * bw:.0f}", mbit, rtt_ms)
     if rtt_ms is None:
         raise ProbeReject("probe: ping gave no RTT", mbit, rtt_ms)
     if rtt_ms < 0.9 * 2 * latency_ms:
