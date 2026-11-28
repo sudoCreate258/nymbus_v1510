@@ -1,0 +1,18 @@
+{% extends "ui/base.html" %}
+{% block title %}Delete dtom data - Twin{% endblock %}
+{% block content %}
+<h1>Delete your dtom data?</h1>
+<p>From {{ since|date:"Y-m-d H:i" }} to {{ until|date:"Y-m-d H:i" }} (the end is not included):</p>
+<ul>{% for kind, n in counts.items %}<li>{{ n }} {{ kind|cut:"_" }}</li>{% endfor %}</ul>
+{% if total %}
+<p>This cannot be undone. Only these dtom records are deleted; all your other records stay. The deletion itself is logged (when, which window, how many), without any of the deleted content.</p>
+<form method="post" action="{% url 'ui:twin_erase' %}" class="stack">
+  {% csrf_token %}
+  <input type="hidden" name="since" value="{{ raw_from }}">
+  <input type="hidden" name="until" value="{{ raw_to }}">
+  <input type="hidden" name="confirm" value="1">
+  <button type="submit" class="danger">Delete {{ total }} record{{ total|pluralize }}</button>
+</form>
+{% else %}<p>Nothing to delete in this window.</p>{% endif %}
+<p><a href="{% url 'ui:twin' %}">Cancel</a></p>
+{% endblock %}

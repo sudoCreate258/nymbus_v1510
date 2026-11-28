@@ -37,6 +37,16 @@
 </table>
 </div>
 {% endif %}
+<details>
+  <summary>Delete my minutes…</summary>
+  <form method="post" action="{% url 'ui:twin_erase' %}" class="stack">
+    {% csrf_token %}
+    <div class="field"><label for="erase-since">From</label><input id="erase-since" type="datetime-local" name="since" required></div>
+    <div class="field"><label for="erase-until">To (not included)</label><input id="erase-until" type="datetime-local" name="until" required></div>
+    <p class="help">Deletes your dtom minutes, posture samples and captures in this window. You confirm on the next page.</p>
+    <button type="submit" class="danger">Show what would be deleted</button>
+  </form>
+</details>
 <h2>Posture samples</h2>
 {% if v.samples %}<ul>{% for s in v.samples %}<li>{{ s.at|date:"H:i" }} {{ s.label }}{% if s.data.look %}, looking {{ s.data.look }}{% endif %}</li>{% endfor %}</ul>
 {% else %}<p>None on this day.</p>{% endif %}

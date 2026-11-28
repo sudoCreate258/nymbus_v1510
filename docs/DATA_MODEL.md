@@ -429,3 +429,17 @@ Owner-set baseline window for one probe kind.
 | `start` | datetime (UTC) | required |  |  |
 | `end` | datetime (UTC) | required |  |  |
 | `frozen_at` | datetime (UTC) | default now |  |  |
+
+### Erasure
+
+The owner erased dtom records (031 Part A): the one explicit exception to immutability.
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `at` | datetime (UTC) | optional |  |  |
+| `kind` | text (max 32) | required |  |  |
+| `since` | datetime (UTC) | required |  |  |
+| `until` | datetime (UTC) | required |  |  |
+| `count` | int >= 0 | required |  |  |

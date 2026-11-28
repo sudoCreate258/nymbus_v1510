@@ -111,6 +111,8 @@ def verify(contributor=None):
             for rec in model.objects.filter(contributor=who):
                 records[rec.cid] = rec
         checked = {}
+        from core.models import Erasure
+        erased_kinds = set(Erasure.objects.filter(contributor=who, count__gt=0).values_list("kind", flat=True))
         for e in events:
             where = f"{who}: event {e.seq}"
             g = grants.get(e.grant_cid)
@@ -131,7 +133,9 @@ def verify(contributor=None):
             for cid in cids:
                 rec = records.get(cid)
                 if rec is None:
-                    problems.append(f"{where}: record {cid} does not exist")
+                    # The owner may erase dtom records (031); a read of one before that is not tampering.
+                    if not (set(kinds) & erased_kinds):
+                        problems.append(f"{where}: record {cid} does not exist")
                     continue
                 if cid not in checked:
                     checked[cid] = _cid_ok(rec)

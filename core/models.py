@@ -946,6 +946,37 @@ class PostureSample(ProvenancedRecord):
             raise ValidationError({"capture_cid": "Must be a twin capture of the same contributor."})
 
 
+class Erasure(models.Model):
+    """The owner erased dtom records (031 Part A): the one explicit exception to immutability.
+
+    Append-only (model and database). Records who, when, which kind, the time window and how many;
+    never the content or the CIDs of what was erased.
+    """
+
+    contributor = models.ForeignKey(Contributor, on_delete=models.PROTECT)
+    at = models.DateTimeField(auto_now_add=True)
+    kind = models.CharField(max_length=32)
+    since = models.DateTimeField()
+    until = models.DateTimeField()
+    count = models.PositiveIntegerField()
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-at"]
+
+    def __str__(self):
+        return f"erased {self.count} {self.kind} {self.since:%Y-%m-%d %H:%M}-{self.until:%Y-%m-%d %H:%M}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ImmutableRecordError("Erasure events are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableRecordError("Erasure events cannot be deleted.")
+
+
 class TwinMinute(ProvenancedRecord):
     """One minute of dtom summary (nymbus.twin_minute.v1), as given. Received live in 027 Part B."""
 
