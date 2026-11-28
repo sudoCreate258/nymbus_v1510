@@ -13,6 +13,7 @@ if ! git diff --quiet HEAD -- 2>/dev/null; then
   dirty=" (with uncommitted changes)"
 fi
 echo "Local CI gate on $commit$dirty"
+mkdir -p .agents  # host-owned before containers write into it (on Linux they write as root)
 
 out=$(docker compose run --rm -T web sh -c "pytest -q -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1)
 status=$?
