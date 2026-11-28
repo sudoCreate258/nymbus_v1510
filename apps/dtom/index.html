@@ -467,9 +467,9 @@ function reliefLine(){const L=RELIEF.last;if(!L||performance.now()-L.at>20000)re
   return [`relief: ${L.kind==='massage'?'massaging':'stretching'} your ${RNAME[L.region]||L.region} for ${L.s} s — noted as tension there`,'rgba(108,196,255,.95)'];}
 // ---- free stretch: range of motion you actually reach and hold (>= 1 s), per joint and side; stiffness = less than your
 // baseline (median of your first 3 sessions) or a left/right gap. Webcam accuracy is about +/-5-8 deg, so only >=10 deg counts.
-const ROM_KEY='nymbus.rom.v1',ROM_NORM={shoulderL:180,shoulderR:180,hipFlexL:120,hipFlexR:120,kneeFlexL:135,kneeFlexR:135,neckRotL:70,neckRotR:70,twistL:45,twistR:45,forwardBend:90};
-const ROM_NAME={shoulder:'shoulder raise',hipFlex:'hip flexion',kneeFlex:'knee bend',neckRot:'neck rotation',twist:'trunk twist',forwardBend:'forward bend'};
-const ROM={on:false,t0:0,win:{},best:{},last:null,showUntil:0};
+const ROM_KEY='nymbus.rom.v1',ROM_NORM={hamL:80,hamR:80,quadL:120,quadR:120,calfL:15,calfR:15,neckTiltL:45,neckTiltR:45,hipFlexorL:20,hipFlexorR:20,shoulderL:180,shoulderR:180,hipFlexL:120,hipFlexR:120,kneeFlexL:135,kneeFlexR:135,neckRotL:70,neckRotR:70,twistL:45,twistR:45,forwardBend:90};
+const ROM_NAME={ham:'hamstrings (hip flexion with the knee straight)',quad:'quadriceps (knee bend with the hip open)',calf:'calves (ankle bend with the knee straight)',neckTilt:'upper trapezius (ear toward shoulder)',hipFlexor:'hip flexors (lunge, seconds held)',shoulder:'shoulder raise',hipFlex:'hip flexion',kneeFlex:'knee bend',neckRot:'neck rotation',twist:'trunk twist',forwardBend:'forward bend'};
+const ROM={on:false,t0:0,win:{},best:{},last:null,showUntil:0,lunge:{}};
 const romSessions=()=>{try{return JSON.parse(localStorage.getItem(ROM_KEY)||'[]');}catch(e){return [];}};
 function romValues(){const f=lastFused||{},v={},fr=performance.now()-FACE.t<800;
   if(f['L shoulder']!=null)v.shoulderL=f['L shoulder'];if(f['R shoulder']!=null)v.shoulderR=f['R shoulder'];
@@ -478,6 +478,13 @@ function romValues(){const f=lastFused||{},v={},fr=performance.now()-FACE.t<800;
   if(fr&&FACE.yaw!=null){if(FACE.yaw>0)v.neckRotR=FACE.yaw;else v.neckRotL=-FACE.yaw;}
   if(RELIEF.twist!=null){if(RELIEF.twist>0)v.twistR=RELIEF.twist;else v.twistL=-RELIEF.twist;}
   if(strain.last&&performance.now()-strain.last<800&&!strain.noSide&&strain.metric?.back!=null)v.forwardBend=strain.metric.back;
+  // muscles that cross two joints are only stretched when both joints line up: measure each in its own position
+  for(const s of ['L','R']){const hip=f[s+' hip'],kn=f[s+' knee'],an=f[s+' ankle'],okn=f[(s==='L'?'R':'L')+' knee'];
+    if(hip!=null&&kn!=null&&kn>=150)v['ham'+s]=180-hip;                         // straight knee: hip flexion = hamstring length
+    if(hip!=null&&kn!=null&&hip>=160)v['quad'+s]=180-kn;                         // open hip: knee bend = quadriceps length
+    if(an!=null&&kn!=null&&kn>=160)v['calf'+s]=Math.max(0,105-an);               // straight knee: ankle closing past ~105° = calf length (approximate)
+    if(hip!=null&&hip>=170&&okn!=null&&okn<=115){ROM.lunge[s]=(ROM.lunge[s]||0)+.05;v['hipFlexor'+s]=ROM.lunge[s];}else if(ROM.lunge)ROM.lunge[s]=0;}   // rear leg open in a lunge: seconds held
+  if(fr&&FACE.roll!=null){if(FACE.roll>0)v.neckTiltR=FACE.roll;else v.neckTiltL=-FACE.roll;}
   return v;}
 function romStep(){if(!ROM.on)return;const now=performance.now(),v=romValues();
   for(const [k,x] of Object.entries(v)){if(!isFinite(x))continue;const w=ROM.win[k]||(ROM.win[k]=[]);w.push([now,x]);while(w.length&&now-w[0][0]>1000)w.shift();
@@ -487,11 +494,15 @@ function romStep(){if(!ROM.on)return;const now=performance.now(),v=romValues();
 function romBaseline(){const S=romSessions().slice(0,3);if(S.length<3)return null;const b={};
   for(const k of Object.keys(ROM_NORM)){const xs=S.map(s=>s.rom[k]).filter(x=>x!=null).sort((a,c)=>a-c);if(xs.length)b[k]=xs[Math.floor(xs.length/2)];}return b;}
 function romReport(sess){const r=sess.rom,b=romBaseline(),out=[],flags=[];
-  for(const base of ['shoulder','hipFlex','kneeFlex','neckRot','twist']){const L=r[base+'L'],R=r[base+'R'];
+  for(const base of ['shoulder','hipFlex','kneeFlex','neckRot','twist','ham','quad','calf','neckTilt']){const L=r[base+'L'],R=r[base+'R'];
     const n=ROM_NORM[base+'L'];   // only compare sides you actually worked: both past 40% of a typical range
     if(L!=null&&R!=null&&L>=.4*n&&R>=.4*n&&Math.abs(L-R)>=10)flags.push(`${ROM_NAME[base]}: left ${Math.round(L)}° vs right ${Math.round(R)}° (${Math.round(Math.abs(L-R))}° gap)`);}
   if(b)for(const [k,x] of Object.entries(r)){if(b[k]!=null&&x<=b[k]-10){const base=k.replace(/[LR]$/,''),side=k.endsWith('L')?'left ':k.endsWith('R')?'right ':'';
     flags.push(`${side}${ROM_NAME[base]||k} ${Math.round(b[k]-x)}° below your baseline`);}}
+  // which muscle limits you most: lowest share of a typical range, among muscles you actually worked (>=25% of typical)
+  const share=Object.entries(r).filter(([k])=>/^(ham|quad|calf|neckTilt)[LR]$/.test(k)).map(([k,x])=>[k,x/ROM_NORM[k]]).filter(([,q])=>q>=.25).sort((a,c)=>a[1]-c[1]);
+  if(share.length&&share[0][1]<.8){const [k,q]=share[0],base=k.slice(0,-1),side=k.endsWith('L')?'left':'right';
+    flags.unshift(`most limited: ${side} ${ROM_NAME[base]}, ${Math.round(r[k])}° (about ${Math.round(q*100)}% of a typical range)`);}
   const hf=Math.max(r.hipFlexL??0,r.hipFlexR??0);
   if(r.forwardBend!=null&&r.forwardBend>45&&hf&&hf<70)flags.push('forward reach came mostly from the low back, not the hips: hamstrings likely tight');
   if((r.shoulderL??181)<150||(r.shoulderR??181)<150)flags.push('arms did not reach overhead (<150°): shoulders or upper back stiff');
@@ -508,7 +519,7 @@ function romLines(){if(ROM.on)return [['free stretch running: move into what fee
   const L=ROM.last;if(!L||performance.now()>ROM.showUntil)return [];
   return [['free stretch result:','rgba(108,196,255,.95)',true],...Object.entries(L.rom).map(([k,x])=>[`  ${k}: ${x}°`,'rgba(238,243,238,.8)']),
     ...(L.flags.length?L.flags.map(t=>['• '+t,'rgba(255,179,71,.95)']):[['• no stiffness flags','rgba(126,217,87,.9)']])];}
-$('romBtn').onclick=()=>{if(ROM.on){romStop();return;}ROM.on=true;ROM.t0=performance.now();ROM.win={};ROM.best={};$('romBtn').textContent='Stop free stretch';};
+$('romBtn').onclick=()=>{if(ROM.on){romStop();return;}ROM.on=true;ROM.t0=performance.now();ROM.win={};ROM.best={};ROM.lunge={};$('romBtn').textContent='Stop free stretch';};
 setInterval(()=>{try{romStep();}catch(e){}},50);
 // ---- calibration export / import (no token, no minutes, no queue)
 const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel',ROM_KEY];
@@ -726,7 +737,7 @@ function detectObjects(c,now){
   for(const d of r?.detections||[]){const name=d.categories?.[0]?.categoryName,kind=OBJ_KIND[name];
     const b=d.boundingBox;let x0=b.originX/W,y0=b.originY/H,x1=x0+b.width/W,y1=y0+b.height/H;let hand=null;
     if(c.flip)[x0,x1,y0,y1]=[1-x1,1-x0,1-y1,1-y0];
-    if(name==='person'){people.push([x0,y0,x1,y1]);continue;}
+    if(name==='person'){if((d.categories[0].score||0)>=.6&&(x1-x0)*(y1-y0)>=.04)people.push([x0,y0,x1,y1]);continue;}   // confident and at least 4% of the picture
     if(!kind||!$('autoProps').checked)continue;
     if(lm)for(const [i,sd] of [[15,'L'],[16,'R'],[19,'L'],[20,'R']]){const q=lm[i];if((q.visibility??0)<.4)continue;
       if(q.x>x0-.04&&q.x<x1+.04&&q.y>y0-.04&&q.y<y1+.04){hand=mir?(sd==='L'?'R':'L'):sd;break;}}
@@ -737,7 +748,10 @@ function detectObjects(c,now){
   const isMe=([a,b2,cc,d2])=>{const mx=(cc-a)*.12,my=(d2-b2)*.12,inn=mine.filter(q=>q.x>a-mx&&q.x<cc+mx&&q.y>b2-my&&q.y<d2+my).length;
     return mine.length&&inn>=Math.max(1,mine.length*.4);};
   const area=([a,b2,cc,d2])=>(cc-a)*(d2-b2),meBox=people.filter(isMe).sort((p,q)=>area(q)-area(p))[0];
-  c.others={t:performance.now(),boxes:mine.length<3?[]:people.filter(p=>p!==meBox&&!isMe(p))};
+  const iou=(p,q)=>{const ix=Math.max(0,Math.min(p[2],q[2])-Math.max(p[0],q[0])),iy=Math.max(0,Math.min(p[3],q[3])-Math.max(p[1],q[1])),I=ix*iy;return I/((area(p)+area(q)-I)||1);};
+  const cand=mine.length<3?[]:people.filter(p=>p!==meBox&&!isMe(p)&&!(meBox&&iou(p,meBox)>.25));   // a box sharing much of yours is part of you (arm, leg), not someone else
+  const prev=c.othersCand||[];c.othersCand=cand;
+  c.others={t:performance.now(),boxes:cand.filter(p=>prev.some(q=>iou(p,q)>.3))};   // cover only someone seen in two detection passes in a row (no flicker on furniture or posters)
 }
 async function start(){
   userStopped=false;$('startBtn').disabled=true;
