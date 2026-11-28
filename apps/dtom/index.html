@@ -522,7 +522,7 @@ function romLines(){if(ROM.on)return [['free stretch running: move into what fee
 $('romBtn').onclick=()=>{if(ROM.on){romStop();return;}ROM.on=true;ROM.t0=performance.now();ROM.win={};ROM.best={};ROM.lunge={};$('romBtn').textContent='Stop free stretch';};
 setInterval(()=>{try{romStep();}catch(e){}},50);
 // ---- calibration export / import (no token, no minutes, no queue)
-const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel',ROM_KEY];
+const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff',ROM_KEY];
 $('calExport').onclick=()=>{const o={schema:'nymbus.dtom_calibration.v1',exported_at:new Date().toISOString(),keys:{}};
   for(const k of CAL_KEYS){const v=localStorage.getItem(k);if(v!=null)o.keys[k]=v;}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download='dtom-calibration.json';a.click();
@@ -747,11 +747,11 @@ function detectObjects(c,now){
   const mine=lm?[0,2,5,7,8,11,12,13,14,15,16,23,24].map(i=>lm[i]).filter(q=>q&&(q.visibility??0)>.4):[];
   const isMe=([a,b2,cc,d2])=>{const mx=(cc-a)*.12,my=(d2-b2)*.12,inn=mine.filter(q=>q.x>a-mx&&q.x<cc+mx&&q.y>b2-my&&q.y<d2+my).length;
     return mine.length&&inn>=Math.max(1,mine.length*.4);};
-  const area=([a,b2,cc,d2])=>(cc-a)*(d2-b2),meBox=people.filter(isMe).sort((p,q)=>area(q)-area(p))[0];
+  const area=([a,b2,cc,d2])=>(cc-a)*(d2-b2),meBox=people.filter(isMe).sort((p,q)=>area(q)-area(p))[0],biggest=[...people].sort((p,q)=>area(q)-area(p))[0];
   const iou=(p,q)=>{const ix=Math.max(0,Math.min(p[2],q[2])-Math.max(p[0],q[0])),iy=Math.max(0,Math.min(p[3],q[3])-Math.max(p[1],q[1])),I=ix*iy;return I/((area(p)+area(q)-I)||1);};
-  const cand=mine.length<3?[]:people.filter(p=>p!==meBox&&!isMe(p)&&!(meBox&&iou(p,meBox)>.25));   // a box sharing much of yours is part of you (arm, leg), not someone else
-  const prev=c.othersCand||[];c.othersCand=cand;
-  c.others={t:performance.now(),boxes:cand.filter(p=>prev.some(q=>iou(p,q)>.3))};   // cover only someone seen in two detection passes in a row (no flicker on furniture or posters)
+  const cand=mine.length<3?[]:people.filter(p=>p!==meBox&&p!==biggest&&!isMe(p)&&!(meBox&&iou(p,meBox)>.25));   // the biggest box is never covered: you are nearest the camera   // a box sharing much of yours is part of you (arm, leg), not someone else
+  const prev=c.othersCand||[],prev2=c.othersCand2||[];c.othersCand2=prev;c.othersCand=cand;
+  c.others={t:performance.now(),boxes:cand.filter(p=>prev.some(q=>iou(p,q)>.3)&&prev2.some(q=>iou(p,q)>.3))};   // three detection passes in a row (~3 s)   // cover only someone seen in two detection passes in a row (no flicker on furniture or posters)
 }
 async function start(){
   userStopped=false;$('startBtn').disabled=true;
@@ -844,6 +844,7 @@ function loop(){
   try{tickMinute();}catch(e){console.error(e);}
   frame++; requestAnimationFrame(loop);
 }
+const edgeSeen=q=>(q.x<.01||q.x>.99||q.y<.01||q.y>.99)?0:(q.visibility??1);
 function loopBody(){
   const now=performance.now();
   const views=[];
@@ -851,7 +852,7 @@ function loopBody(){
     if(!c.off)srcStage(c);
     if(c.off||!c.video.videoWidth)continue;
     if(now!==c.lastTs){c.lastTs=now;const cr=cropFor(c);const r=c.lm.detectForVideo(c.cv,now);
-      if(r?.landmarks)r.landmarks=r.landmarks.map(lm=>lm.map(q=>({...q,x:(cr.sx+q.x*cr.cw)/cr.W,y:(cr.sy+q.y*cr.ch)/cr.H})));
+      if(r?.landmarks)r.landmarks=r.landmarks.map(lm=>lm.map(q=>({...q,visibility:edgeSeen(q),x:(cr.sx+q.x*cr.cw)/cr.W,y:(cr.sy+q.y*cr.ch)/cr.H})));   // a joint outside the picture is a guess: it counts as unseen, so each camera adds only what it really sees
       c.res=r;followUpdate(c,r);trackJitter(c,r);
       if(frame%10===(c.key==='A'?0:5))detectObjects(c,now);
       if(c.key===faceCamKey()&&frame%2===1)trackFace(c,now);}
@@ -878,7 +879,7 @@ function loopBody(){
   }
   for(const P of Object.values(PHONES)){const ph=P.d;if(!ph||now-ph.t>600)continue;const vis=ph.img.reduce((a,p)=>a+(p.visibility??1),0)/ph.img.length;
     if(vis<.35)continue;   // a phone that lost you drops out instead of dragging the twin
-    views.push({c:P.c,img:ph.img,world:ph.world,vis,...camAngles(ph.world,ph.img)});}
+    const pimg=ph.img.map(q=>({...q,visibility:edgeSeen(q)}));views.push({c:P.c,img:pimg,world:ph.world,vis,...camAngles(ph.world,pimg)});}
   alignViews(views);
   // primary camera = best overall visibility, with hysteresis
   for(const c of [...CAMS,...Object.values(PHONES).map(p=>p.c)]){const v=views.find(x=>x.c===c);primaryScore[c.key]=(primaryScore[c.key]||0)*.9+(v?v.vis:0)*.1;}
@@ -1566,7 +1567,7 @@ function cropFor(c){
   return c.crop={sx,sy,cw,ch,W,H};
 }
 // ---- line the cameras up: learn how far each camera is turned from camera B, then turn its view to match ----
-const yawOff={};let lastSide=0,lastFrontHips=0,lastFrontSh=0;const frontFresh=t=>performance.now()-t<1500;const sideFresh=()=>performance.now()-lastSide<1500;
+const yawOff=(()=>{try{return JSON.parse(localStorage.getItem('nymbus.yawoff')||'{}');}catch(e){return {};}})();let yawSaved=0;let lastSide=0,lastFrontHips=0,lastFrontSh=0;const frontFresh=t=>performance.now()-t<1500;const sideFresh=()=>performance.now()-lastSide<1500;
 function bodyYaw(W,hips=true){const x=(hips?W[23].x-W[24].x:0)+(W[11].x-W[12].x),z=(hips?W[23].z-W[24].z:0)+(W[11].z-W[12].z);return Math.atan2(z,x);}
 function rotY(W,a){const c=Math.cos(a),s=Math.sin(a);return W.map(q=>({x:q.x*c-q.z*s,y:q.y,z:q.x*s+q.z*c}));}
 // ---- level each camera: while you stand straight, your feet→shoulders line is vertical; learn the camera's tilt from it ----
@@ -1602,6 +1603,7 @@ function alignViews(views){
     if(hipsOK||(shOK(ref,.6)&&shOK(v,.25))){const d=bodyYaw(ref.world,hipsOK)-bodyYaw(v.world,hipsOK);o.s=o.s*.98+Math.sin(d)*.02;o.c=o.c*.98+Math.cos(d)*.02;o.n++;}
     v.rot=0;if(o.n>15){v.rot=Math.atan2(o.s,o.c);v.world=rotY(v.world,v.rot);}}
   ref.rot=0;
+  if(performance.now()-yawSaved>10000){yawSaved=performance.now();try{localStorage.setItem('nymbus.yawoff',JSON.stringify(yawOff));}catch(e){}}
 }
 function fuseViews(views){
   const world=[],img=[];
@@ -1679,7 +1681,8 @@ function followUpdate(c,r){
     if(z.focus&&q<.55){z.focusCool=performance.now()+10000;}
     const held=Date.now()-(strain.posStart||Date.now())>5000;
     if(!held)z.focus=false;
-    if(FOCUS.region&&FOCUS.cam===c.key&&q>=.55&&held&&performance.now()>(z.focusCool||0)){const pts=REGION[FOCUS.region].joints.map(i=>big[i]).filter(q=>(q.visibility??0)>.4);
+    const covered=(lastViews||[]).some(v=>v.c!==c&&[11,12,23,24].every(i=>(v.img[i].visibility??0)>.6));   // never zoom the only camera that sees all of you
+    if(FOCUS.region&&FOCUS.cam===c.key&&covered&&q>=.55&&held&&performance.now()>(z.focusCool||0)){const pts=REGION[FOCUS.region].joints.map(i=>big[i]).filter(q=>(q.visibility??0)>.4);
       if(pts.length>=2){const fx=pts.map(q=>q.x*c.crop.W),fy=pts.map(q=>q.y*c.crop.H),bx0=Math.min(...fx),bx1=Math.max(...fx),by0=Math.min(...fy),by1=Math.max(...fy);
         const bw=Math.max(.3*c.crop.W,(bx1-bx0)*1.8),bh=Math.max(.3*c.crop.H,(by1-by0)*1.8);   // keep plenty of context so the body tracker still locks
         z.cx+=((bx0+bx1)/2-z.cx)*.12;z.cy+=((by0+by1)/2-z.cy)*.12;z.auto=Math.max(1,Math.min(1.8,Math.min(c.crop.W/bw,c.crop.H/bh)));z.focus=true;}}}   /* legs not in view: stay zoomed out so they can come into frame */
