@@ -6,6 +6,12 @@ from core.models import Contributor, Supersession
 from core.services.export import EXPORT_MODELS
 from tests.test_export import seed
 from tests.test_ledger_export import seed_ledger
+from tests.test_twin_import import seed_dtom
+from io import StringIO
+from pathlib import Path
+from django.core.management import call_command
+
+SAMSUNG = Path(__file__).resolve().parent / "fixtures" / "samsung_health.SYNTHETIC"
 
 TABLES = [m._meta.db_table for m in EXPORT_MODELS] + [Supersession._meta.db_table]
 
@@ -15,6 +21,8 @@ def mike(db):
     m = Contributor.objects.get(handle="mike")
     seed(m)
     seed_ledger(m)
+    seed_dtom(m)  # 027: the dtom tables need rows too, or the row triggers have nothing to fire on
+    call_command("import_samsung_health", str(SAMSUNG), stdout=StringIO())  # 031: wearable_day rows
     return m
 
 

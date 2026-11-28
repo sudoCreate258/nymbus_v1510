@@ -39,7 +39,9 @@ def test_certificate_script_output(certs):
     text = subprocess.run(["openssl", "x509", "-in", str(certs / "server" / "server.crt"), "-noout", "-text"],
                           capture_output=True, text=True, check=True).stdout
     assert "IP Address:127.0.0.1" in text and "TLS Web Server Authentication" in text and "CA:FALSE" in text
-    verify = subprocess.run(["openssl", "verify", "-CAfile", str(certs / "ca" / "twin-ca.crt"),
+    # Verify 5 minutes ahead: the Docker VM clock can step back right after the certificate is made.
+    verify = subprocess.run(["openssl", "verify", "-attime", str(int(time.time()) + 300),
+                             "-CAfile", str(certs / "ca" / "twin-ca.crt"),
                              str(certs / "server" / "server.crt")], capture_output=True, text=True)
     assert verify.returncode == 0, verify.stdout + verify.stderr
     # Re-running keeps the CA (the phone keeps trusting it) and renews only the server certificate.

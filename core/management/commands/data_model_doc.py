@@ -15,6 +15,7 @@ from core.models import (
     Contributor,
     DailySnapshot,
     DiscomfortCheck,
+    Erasure,
     ProbeBaseline,
     ProbeSession,
     ProvenancedRecord,
@@ -22,6 +23,10 @@ from core.models import (
     Supersession,
     TrainingSession,
     TrainingSet,
+    TwinCapture,
+    PostureSample,
+    TwinMinute,
+    WearableDay,
     WeeklyCheck,
     WorkBlock,
 )
@@ -29,8 +34,8 @@ from ledger.models import AccessEvent, Grant, Revocation
 
 PATH = Path(settings.BASE_DIR) / "docs" / "DATA_MODEL.md"
 RECORDS = [DailySnapshot, ProbeSession, WorkBlock, DiscomfortCheck, Reset, WeeklyCheck, TrainingSession, TrainingSet,
-           Grant, Revocation, AccessEvent]
-OTHER = [Contributor, Supersession, ProbeBaseline]
+           TwinCapture, PostureSample, TwinMinute, WearableDay, Grant, Revocation, AccessEvent]
+OTHER = [Contributor, Supersession, ProbeBaseline, Erasure]
 
 # Rules that live in clean()/save() rather than in field definitions. Keep in step with core/models.py.
 MODEL_RULES = {

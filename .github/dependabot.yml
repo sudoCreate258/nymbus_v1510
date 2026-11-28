@@ -1,5 +1,6 @@
 # Dependency update PRs (M6 R7): weekly, into develop only (never main). Each PR goes through CI
 # (tests + vulnerability scan) and a human merge like any other change.
+# Grouped (033): one PR per ecosystem per week instead of one per package, to cut review and email noise.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -9,6 +10,9 @@ updates:
     target-branch: develop
     open-pull-requests-limit: 5
     labels: ["dependencies"]
+    groups:
+      pip-weekly:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
@@ -16,3 +20,6 @@ updates:
     target-branch: develop
     open-pull-requests-limit: 5
     labels: ["dependencies"]
+    groups:
+      actions-weekly:
+        patterns: ["*"]

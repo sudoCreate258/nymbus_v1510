@@ -1,0 +1,66 @@
+{% extends "ui/base.html" %}
+{% load static %}
+{% block title %}dtom {{ v.day|date:"Y-m-d" }} - Twin{% endblock %}
+{% block content %}
+<h1>Posture and load: {{ v.day|date:"Y-m-d" }}</h1>
+<p class="msg msg-warning" role="note"><strong>Estimated by dtom, not a clinical measurement.</strong> Values come from your own cameras; "–" means dtom could not measure it.</p>
+<p><a href="?day={{ prev|date:'Y-m-d' }}">Previous day</a> · <a href="?day={{ next|date:'Y-m-d' }}">Next day</a></p>
+<h2>Night before (watch)</h2>
+{% if v.night %}<p>{% if v.night_sleep %}{{ v.night_sleep }} asleep{% else %}sleep length not exported{% endif %}{% if v.night.sleep_start %}, {{ v.night.sleep_start|date:"H:i" }} to {{ v.night.sleep_end|date:"H:i" }}{% endif %}{% if v.night.stages_min %} (deep {{ v.night.stages_min.deep|default:"0" }} min, REM {{ v.night.stages_min.rem|default:"0" }} min){% endif %};
+{% if v.night.resting_hr is not None %}resting heart rate {{ v.night.resting_hr }}{% else %}resting heart rate –{% endif %};
+{% if v.night.hrv_ms is not None %}HRV {{ v.night.hrv_ms|floatformat:0 }} ms{% else %}HRV –{% endif %}.
+<span class="note">From Samsung Health, not a clinical measurement.</span></p>
+{% else %}<p class="note">No watch night recorded for this day.</p>{% endif %}
+<div id="twin-live" data-url="{% url 'ui:twin_data' %}?day={{ v.day|date:'Y-m-d' }}" aria-live="polite">
+<p class="note" id="twin-updated">Refreshes every 30 seconds.</p>
+{% if v.extras %}<h2>Latest readings</h2>
+<dl class="flags" id="twin-extras">{% for e in v.extras %}<dt>{{ e.key }}</dt><dd><code>{{ e.value }}</code></dd>{% endfor %}</dl>{% endif %}
+{% if not v.summary.minutes %}
+<p>No dtom minutes on this day.</p>
+{% else %}
+<h2>Day summary</h2>
+<dl class="flags">
+  <dt>Minutes recorded</dt><dd>{{ v.summary.minutes }}</dd>
+  <dt>Sitting</dt><dd>{{ v.sitting }} min</dd>
+  <dt>Blink rate</dt><dd>{{ v.blinks }} per min (average)</dd>
+  <dt>Looking at the screen</dt><dd>{{ v.screen }} % (average)</dd>
+</dl>
+<div class="table-wrap">
+<table>
+  <caption>Load by region (% of capacity, estimated)</caption>
+  <thead><tr><th scope="col">Region</th><th scope="col">Average</th><th scope="col">Max</th><th scope="col">Minutes above {{ v.summary.threshold_pct }} %</th><th scope="col">Max fatigue</th><th scope="col">Through the day</th></tr></thead>
+  <tbody>
+  {% for r in v.regions %}<tr><td>{{ r.label }}</td><td>{{ r.avg }}</td><td>{{ r.max }}</td><td>{{ r.above }}</td><td>{{ r.fatigue }}</td>
+    <td>{% if r.spark %}<svg class="spark" viewBox="0 0 200 30" width="120" height="18" role="img" aria-label="{{ r.label }} average load through the day">{% for seg in r.spark %}<polyline points="{{ seg }}" class="line"/>{% endfor %}</svg>{% else %}–{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<h2>Minutes</h2>
+{% if v.hidden_rows %}<p class="note">Newest {{ v.rows|length }} minutes shown; {{ v.hidden_rows }} earlier ones are in the summary above.</p>{% endif %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th scope="col">Time</th><th scope="col">Sit s</th><th scope="col">Stand s</th>{% for l in region_labels %}<th scope="col">{{ l }} %</th>{% endfor %}<th scope="col">Blinks</th><th scope="col">Screen %</th><th scope="col">Events</th></tr></thead>
+  <tbody>
+  {% for m in v.rows %}<tr><td>{{ m.t }}</td><td>{{ m.sitting }}</td><td>{{ m.standing }}</td>{% for x in m.loads %}<td>{{ x }}</td>{% endfor %}<td>{{ m.blinks }}</td><td>{{ m.screen }}</td><td>{{ m.events }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+</div>
+<script src="{% static 'ui/twin.js' %}" defer></script>
+<details>
+  <summary>Delete my minutes…</summary>
+  <form method="post" action="{% url 'ui:twin_erase' %}" class="stack">
+    {% csrf_token %}
+    <div class="field"><label for="erase-since">From</label><input id="erase-since" type="datetime-local" name="since" required></div>
+    <div class="field"><label for="erase-until">To (not included)</label><input id="erase-until" type="datetime-local" name="until" required></div>
+    <p class="help">Deletes your dtom minutes, posture samples and captures in this window. You confirm on the next page.</p>
+    <button type="submit" class="danger">Show what would be deleted</button>
+  </form>
+</details>
+<h2>Posture samples</h2>
+{% if v.samples %}<ul>{% for s in v.samples %}<li>{{ s.at|date:"H:i" }} {{ s.label }}{% if s.data.look %}, looking {{ s.data.look }}{% endif %}</li>{% endfor %}</ul>
+{% else %}<p>None on this day.</p>{% endif %}
+{% endblock %}

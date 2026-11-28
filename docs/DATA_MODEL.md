@@ -236,6 +236,7 @@ A strength or conditioning session (RP-style programming fields).
 | `location` | text (max 8) | optional | one of: `gym`, `home`, `other` |  |
 | `session_rpe` | decimal(3,1) | optional | >= 0; <= 10 |  |
 | `notes` | text | optional |  |  |
+| `soreness` | int >= 0 | optional | <= 10 | OMIT_IF_NULL Overall soreness before the session, 0-10. |
 
 Rules:
 - `ended_at`, when set, must be after `started_at`.
@@ -263,12 +264,86 @@ One set of a TrainingSession, referenced by the session's CID.
 | `joint_pain` | int >= 0 | optional | >= 0; <= 3 |  |
 | `joint_pain_area` | text (max 16) | optional | one of: `neck`, `shoulder`, `wrist`, `hip`, `low_back`, `other` |  |
 | `notes` | text | optional |  |  |
+| `side` | text (max 9) | optional | one of: `L`, `R`, `bilateral` | OMIT_IF_NULL L or R for a one-sided set; bilateral (or empty) for both sides. |
+| `rpe` | decimal(3,1) | optional | >= 0; <= 10 | OMIT_IF_NULL |
+| `tempo` | text (max 16) | optional |  | OMIT_IF_NULL e.g. "3-1-1-0". |
+| `rest_s` | int >= 0 | optional | <= 3600 | OMIT_IF_NULL |
 
 Rules:
 - `session_cid` must be a current TrainingSession of the same contributor.
 - `order` is unique among current sets of the session, including sets attached to earlier versions of a corrected session.
 - `exercise` is lower-cased, trimmed and inner whitespace collapsed before hashing.
 - `joint_pain_area` requires `joint_pain`. `joint_pain >= 2` is a stop signal in the training report.
+
+### TwinCapture (`twin_capture`)
+
+One dtom session export (nymbus.twin_capture.v1), without its posture samples (those are PostureSample records pointing here). `raw` keeps every other field as given, unknown ones too.
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `source` | text (max 16) | default `dtom` |  |  |
+| `exported_at` | datetime (UTC) | required |  |  |
+| `sample_count` | int >= 0 | required |  |  |
+| `raw` | JSON | required |  | The export as given, minus posture_samples_v0. |
+
+### PostureSample (`posture_sample`)
+
+One posture sample of a dtom capture, as given (label, at, frames, angles, measures, load, look...).
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `capture_cid` | text (max 128) | required |  | CID of the TwinCapture it came from. |
+| `index` | int >= 0 | required |  | Position in the capture's posture_samples_v0. |
+| `label` | text (max 100) | required |  |  |
+| `at` | datetime (UTC) | required |  |  |
+| `data` | JSON | required |  | The sample as given. |
+
+### TwinMinute (`twin_minute`)
+
+One minute of dtom summary (nymbus.twin_minute.v1), as given. Received live in 027 Part B.
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `source` | text (max 16) | required |  |  |
+| `t_start` | datetime (UTC) | required |  |  |
+| `t_end` | datetime (UTC) | required |  |  |
+| `data` | JSON | required |  | The minute document as given. |
+
+### WearableDay (`wearable_day`)
+
+One day from the watch (nymbus.wearable_day.v1, 031 Part C), from Samsung Health's "Download personal data" export. The night is the sleep that ended on `date` (local). Everything the export does not contain is null; nothing is derived or filled in. Re-import supersedes the date.
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `date` | date | required |  |  |
+| `source` | text (max 16) | default `samsung_health` |  |  |
+| `sleep_start` | datetime (UTC) | optional |  |  |
+| `sleep_end` | datetime (UTC) | optional |  |  |
+| `sleep_total_min` | int >= 0 | optional | <= 1440 |  |
+| `stages_min` | JSON | optional |  | awake/light/deep/rem minutes, when exported. |
+| `resting_hr` | int >= 0 | optional | >= 20; <= 150 |  |
+| `hrv_ms` | decimal(5,1) | optional | >= 0 |  |
+| `steps` | int >= 0 | optional |  |  |
 
 ### Grant (`grant`)
 
@@ -375,3 +450,17 @@ Owner-set baseline window for one probe kind.
 | `start` | datetime (UTC) | required |  |  |
 | `end` | datetime (UTC) | required |  |  |
 | `frozen_at` | datetime (UTC) | default now |  |  |
+
+### Erasure
+
+The owner erased dtom records (031 Part A): the one explicit exception to immutability.
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `at` | datetime (UTC) | optional |  |  |
+| `kind` | text (max 32) | required |  |  |
+| `since` | datetime (UTC) | required |  |  |
+| `until` | datetime (UTC) | required |  |  |
+| `count` | int >= 0 | required |  |  |

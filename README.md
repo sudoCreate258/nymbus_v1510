@@ -171,6 +171,18 @@ docker compose down      # keeps the pgdata volume
 docker compose down -v   # also deletes the database
 ```
 
+## Releasing
+
+1. On GitHub: Actions > "Release PR" > Run workflow, version e.g. `v0.3.0`. It opens (or updates) the PR
+   `develop` -> `main` titled "Release v0.3.0", listing the commits since the last tag. It never merges
+   and never tags.
+2. Merge that PR with a merge commit once CI is green. The checks shown on it are the CI runs for
+   `develop`'s latest commit: a PR opened by the workflow's token does not start CI by itself.
+3. The owner tags the merge commit: `git tag -a v0.3.0 <merge sha> -m "v0.3.0" && git push origin v0.3.0`.
+
+Once, in the repository settings: Actions > General > Workflow permissions > tick "Allow GitHub Actions
+to create and approve pull requests". Without it the workflow cannot open the PR.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the branching model, commit style, and PR process. Security reports: [SECURITY.md](SECURITY.md).

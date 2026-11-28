@@ -23,6 +23,9 @@
     <a href="{% url 'ui:modules' %}"{% if request.resolver_match.url_name == 'modules' %} aria-current="page"{% endif %}>Modules</a>
     <a href="{% url 'ui:permissions' %}"{% if request.resolver_match.url_name == 'permissions' or request.resolver_match.url_name == 'revoke' %} aria-current="page"{% endif %}>Permissions</a>
     <a href="{% url 'ui:statement' %}"{% if request.resolver_match.url_name == 'statement' %} aria-current="page"{% endif %}>Statement</a>
+    <a href="{% url 'ui:twin' %}"{% if request.resolver_match.url_name == 'twin' %} aria-current="page"{% endif %}>Posture</a>
+    <a href="{% url 'ui:body' %}"{% if request.resolver_match.url_name == 'body' %} aria-current="page"{% endif %}>Body</a>
+    <a href="{% url 'ui:provenance' %}"{% if request.resolver_match.url_name == 'provenance' %} aria-current="page"{% endif %}>Provenance</a>
     <form method="post" action="{% url 'ui:logout' %}" class="inline" data-logout>{% csrf_token %}<button type="submit" class="link">Log out</button></form>
   </nav>
   {% endif %}

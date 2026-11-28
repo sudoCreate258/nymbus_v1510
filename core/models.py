@@ -691,6 +691,7 @@ class TrainingSession(ProvenancedRecord):
     """A strength or conditioning session (RP-style programming fields)."""
 
     record_kind = "training_session"
+    OMIT_IF_NULL = ("soreness",)  # added for the muscle estimate (025 Part C)
 
     class Location(models.TextChoices):
         GYM = "gym"
@@ -709,6 +710,8 @@ class TrainingSession(ProvenancedRecord):
         validators=[MinValueValidator(0), MaxValueValidator(10)],
     )
     notes = models.TextField(blank=True)
+    soreness = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(10)],
+                                                help_text="Overall soreness before the session, 0-10.")
 
     class Meta:
         ordering = ["-started_at"]
@@ -737,6 +740,13 @@ class TrainingSet(ProvenancedRecord):
 
     record_kind = "training_set"
     STOP_JOINT_PAIN = 2
+    # Added for the muscle estimate (025 Part C); null = not recorded, left out of the CID.
+    OMIT_IF_NULL = ("side", "rpe", "tempo", "rest_s")
+
+    class Side(models.TextChoices):
+        LEFT = "L"
+        RIGHT = "R"
+        BILATERAL = "bilateral"
 
     class MuscleGroup(models.TextChoices):
         CHEST = "chest"
@@ -768,6 +778,12 @@ class TrainingSet(ProvenancedRecord):
     joint_pain = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING_0_3)
     joint_pain_area = models.CharField(max_length=16, choices=DiscomfortCheck.Area.choices, null=True, blank=True)
     notes = models.TextField(blank=True)
+    side = models.CharField(max_length=9, choices=Side.choices, null=True, blank=True,
+                            help_text="L or R for a one-sided set; bilateral (or empty) for both sides.")
+    rpe = models.DecimalField(max_digits=3, decimal_places=1, null=True, blank=True,
+                              validators=[MinValueValidator(0), MaxValueValidator(10)])
+    tempo = models.CharField(max_length=16, null=True, blank=True, help_text='e.g. "3-1-1-0".')
+    rest_s = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(3600)])
 
     # CID of the set this one corrects (set by the correction path); not a field.
     replaces_cid = None
@@ -855,3 +871,171 @@ class ProbeBaseline(models.Model):
             raise ValidationError({"kind": "module sessions are not scored, so they have no baseline."})
         if self.start and self.end and self.end <= self.start:
             raise ValidationError({"end": "end must be after start."})
+
+
+# --- dtom (browser twin) data, 027 Part A ---------------------------------------------------------
+# Estimates from the owner's own cameras; stored exactly as dtom sent them (nulls stay null), checked
+# against the contract in twin_metrics/dtom.py. Owner-only: no grants are created for them.
+
+def _dtom_check(check, value, field):
+    from twin_metrics.dtom import DtomError
+
+    try:
+        return check(value)
+    except DtomError as exc:
+        raise ValidationError({field: str(exc)})
+
+
+class TwinCapture(ProvenancedRecord):
+    """One dtom session export (nymbus.twin_capture.v1), without its posture samples (those are
+    PostureSample records pointing here). `raw` keeps every other field as given, unknown ones too."""
+
+    record_kind = "twin_capture"
+
+    source = models.CharField(max_length=16, default="dtom")
+    exported_at = models.DateTimeField()
+    sample_count = models.PositiveIntegerField()
+    raw = models.JSONField(help_text="The export as given, minus posture_samples_v0.")
+
+    class Meta:
+        ordering = ["-exported_at"]
+
+    def __str__(self):
+        return f"dtom capture {self.exported_at:%Y-%m-%d %H:%M} ({self.sample_count} samples) {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.dtom import check_capture
+
+        if isinstance(self.raw, dict):
+            exported = _dtom_check(check_capture, {**self.raw, "posture_samples_v0": []}, "raw")
+            if isinstance(self.exported_at, datetime.datetime) and exported != self.exported_at:
+                raise ValidationError({"exported_at": "must equal raw.exported_at"})
+        else:
+            raise ValidationError({"raw": "must be a JSON object"})
+
+
+class PostureSample(ProvenancedRecord):
+    """One posture sample of a dtom capture, as given (label, at, frames, angles, measures, load, look...)."""
+
+    record_kind = "posture_sample"
+
+    capture_cid = models.CharField(max_length=128, help_text="CID of the TwinCapture it came from.")
+    index = models.PositiveIntegerField(help_text="Position in the capture's posture_samples_v0.")
+    label = models.CharField(max_length=100)
+    at = models.DateTimeField()
+    data = models.JSONField(help_text="The sample as given.")
+
+    class Meta:
+        ordering = ["at"]
+
+    def __str__(self):
+        return f"posture {self.label} {self.at:%Y-%m-%d %H:%M} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.dtom import check_sample
+
+        _dtom_check(lambda d: check_sample(d, "sample"), self.data, "data")
+        if isinstance(self.data, dict) and (self.data.get("label") != self.label):
+            raise ValidationError({"label": "must equal data.label"})
+        if not self.contributor_id or not self.capture_cid:
+            return
+        capture = TwinCapture.objects.filter(cid=self.capture_cid).first()
+        if capture is None or capture.contributor_id != self.contributor_id:
+            raise ValidationError({"capture_cid": "Must be a twin capture of the same contributor."})
+
+
+class WearableDay(ProvenancedRecord):
+    """One day from the watch (nymbus.wearable_day.v1, 031 Part C), from Samsung Health's
+    "Download personal data" export. The night is the sleep that ended on `date` (local). Everything
+    the export does not contain is null; nothing is derived or filled in. Re-import supersedes the date."""
+
+    record_kind = "wearable_day"
+    SCHEMA = "nymbus.wearable_day.v1"
+
+    date = models.DateField()
+    source = models.CharField(max_length=16, default="samsung_health")
+    sleep_start = models.DateTimeField(null=True, blank=True)
+    sleep_end = models.DateTimeField(null=True, blank=True)
+    sleep_total_min = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(1440)])
+    stages_min = models.JSONField(null=True, blank=True, help_text="awake/light/deep/rem minutes, when exported.")
+    resting_hr = models.PositiveSmallIntegerField(null=True, blank=True,
+                                                  validators=[MinValueValidator(20), MaxValueValidator(150)])
+    hrv_ms = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True,
+                                 validators=[MinValueValidator(0)])
+    steps = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-date"]
+
+    def __str__(self):
+        return f"watch day {self.date} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.sleep_start, datetime.datetime) and isinstance(self.sleep_end, datetime.datetime):
+            if self.sleep_end <= self.sleep_start:
+                raise ValidationError({"sleep_end": "must be after sleep_start"})
+        if self.stages_min is not None:
+            ok = isinstance(self.stages_min, dict) and set(self.stages_min) <= {"awake", "light", "deep", "rem"} and all(
+                isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in self.stages_min.values())
+            if not ok:
+                raise ValidationError({"stages_min": "minutes per stage (awake, light, deep, rem)"})
+
+
+class Erasure(models.Model):
+    """The owner erased dtom records (031 Part A): the one explicit exception to immutability.
+
+    Append-only (model and database). Records who, when, which kind, the time window and how many;
+    never the content or the CIDs of what was erased.
+    """
+
+    contributor = models.ForeignKey(Contributor, on_delete=models.PROTECT)
+    at = models.DateTimeField(auto_now_add=True)
+    kind = models.CharField(max_length=32)
+    since = models.DateTimeField()
+    until = models.DateTimeField()
+    count = models.PositiveIntegerField()
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-at"]
+
+    def __str__(self):
+        return f"erased {self.count} {self.kind} {self.since:%Y-%m-%d %H:%M}-{self.until:%Y-%m-%d %H:%M}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ImmutableRecordError("Erasure events are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableRecordError("Erasure events cannot be deleted.")
+
+
+class TwinMinute(ProvenancedRecord):
+    """One minute of dtom summary (nymbus.twin_minute.v1), as given. Received live in 027 Part B."""
+
+    record_kind = "twin_minute"
+
+    source = models.CharField(max_length=16)
+    t_start = models.DateTimeField()
+    t_end = models.DateTimeField()
+    data = models.JSONField(help_text="The minute document as given.")
+
+    class Meta:
+        ordering = ["-t_start"]
+
+    def __str__(self):
+        return f"dtom minute {self.t_start:%Y-%m-%d %H:%M} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.dtom import check_minute
+
+        start, end = _dtom_check(check_minute, self.data, "data") or (None, None)
+        if isinstance(self.data, dict) and (start != self.t_start or end != self.t_end
+                                            or self.data.get("source") != self.source):
+            raise ValidationError("source, t_start and t_end must equal the document's.")
