@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Finish a task in one command (Linux version of task-done.ps1): stage the given paths, commit with the
-# noreply identity, run the local CI gate on the clean commit, push, and log a line to
+# noreply identity and a DCO sign-off (-s), run the local CI gate on the clean commit, push, and log a line to
 # .planner/to-planner/progress.md. Nothing is pushed when the gate fails.
 #   bash scripts/task-done.sh -m "M4-T3: ..." ui tests/test_x.py
 set -uo pipefail
@@ -12,7 +12,7 @@ shift $((OPTIND-1))
 cd "$(git rev-parse --show-toplevel)" || exit 1
 git add -- "$@" || exit 1
 git diff --cached --quiet && { echo "Nothing staged."; exit 1; }
-git -c "user.name=$name" -c "user.email=$email" commit -q -m "$msg" || exit $?
+git -c "user.name=$name" -c "user.email=$email" commit -s -q -m "$msg" || exit $?
 sha=$(git rev-parse --short HEAD)
 sh scripts/ci-local.sh | tail -n 2; gate=${PIPESTATUS[0]}
 result=$(tr -d '\n' < .agents/ci-local-last.txt 2>/dev/null)

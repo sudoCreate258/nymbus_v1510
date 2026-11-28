@@ -8,7 +8,7 @@ is specific to Claude sessions.
 - Work on `feature/*` or `chore/*` branched from `develop`. PRs into `develop`, merge commits, merge on green CI.
 - Never push to `main`, never force-push, never rewrite pushed history, never create or push tags
   (releases go through the Release PR workflow; the owner merges and tags).
-- Commit with `git commit -s` (DCO). Install the gate once: `sh scripts/install-hooks.sh`.
+- Commit with `git commit -s` (DCO). Install the gate once: `bash scripts/install-hooks.sh` (the Linux helpers in `scripts/*.sh` need bash, not sh).
 - Run `sh scripts/ci-local.sh` before pushing; the pre-push hook refuses a push otherwise.
 
 ## Data and secrets
@@ -18,7 +18,7 @@ is specific to Claude sessions.
 - Records are immutable; deletion only through `manage.py erase_dtom`, and `--yes` is the owner's call
   (always show the dry run first).
 
-## Host safety (owner's personal Ubuntu machine, wired network)
+## Host safety (owner's personal Ubuntu machine, `lazarus`, on Wi-Fi)
 - Containers publish on 127.0.0.1 only; the dtom LAN port 8443 is the one exception.
 - Do not change firewall (ufw), SSH, Docker daemon or system settings. Do not install system packages
   without asking.
