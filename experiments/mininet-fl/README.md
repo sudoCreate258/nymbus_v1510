@@ -13,6 +13,23 @@ docker compose exec -T web python experiments/mininet-fl/summarize.py           
 
 Options: `--clients 4,16,32`, `--patterns star,edge,star-q8,star-topk`, `--bw 10,50,100` (Mbit/s),
 `--latency 20,100` (ms, one way client to server), `--size 1000000` (model bytes), `--rounds 3`.
+`--out`, `--rejected` (default: `rejected.csv` next to `--out`), `--switch auto|linux-bridge`
+(`linux-bridge` skips the Open vSwitch `modprobe`, so no OVS module is loaded on a Linux host).
+
+## Shaping check (036)
+
+- **Probe before each run.** After `net.start()`, `iperf3` (2 s, `c0` -> `root`) and `ping -c 3` must show
+  0.70-1.10 x `bw` and a minimum RTT of at least 0.9 x 2 x `latency`. Otherwise the run goes to
+  `rejected.csv` with a `reason` (`probe: 812 Mbit/s > 110`), the net is cleaned up (`mn -c`) and the config
+  retried once; a second reject leaves it out of the results CSV. Results rows get `probe_mbit` and
+  `probe_rtt_ms`. The old `e1.csv` has no probe columns and is not rewritten: new runs need a new `--out`.
+  Tested on one config: `results/probe-test.csv` (4 clients, star, 100 Mbit/s, 20 ms: 86.4 Mbit/s, 40.1 ms).
+- **Minimum round time.** `python experiments/mininet-fl/check_floor.py` prints, per row of `e1.csv` and
+  `rejected.csv`, `floor = (server_link_bytes / rounds / 2) x 8 / bw + 2 x latency`, the measured round time,
+  the ratio and PASS/FAIL, and exits 1 on any FAIL in `e1.csv`. Half the bytes because tc shapes each
+  direction separately and the counter holds tx + rx. It is a floor only: passing does not prove shaping
+  was on, it rules out runs faster than the link allows. The good re-run (2.44 s) beat the literal
+  all-bytes floor (2.70 s), so the phases overlap or tc allows bursts; why is still open.
 
 ## Setup
 

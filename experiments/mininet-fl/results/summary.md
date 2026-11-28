@@ -2,6 +2,8 @@
 
 Switch: linux-bridge; model 1 MB float32; 3 rounds per run; numbers per round.
 
+Shaping check: 32/32 rows above the minimum round time (`check_floor.py`; a floor only, it does not prove shaping was on).
+
 | clients | pattern | Mbit/s | latency ms | MB on the wire | MB through server link | s/round |
 |---:|---|---:|---:|---:|---:|---:|
 | 4 | star | 10 | 20 | 8.4 | 8.4 | 6.04 |
@@ -36,6 +38,14 @@ Switch: linux-bridge; model 1 MB float32; 3 rounds per run; numbers per round.
 | 16 | star-topk | 10 | 100 | 17.1 | 17.1 | 12.49 |
 | 16 | star-topk | 100 | 20 | 17.1 | 17.1 | 1.31 |
 | 16 | star-topk | 100 | 100 | 17.1 | 17.1 | 2.69 |
+
+## Rejected runs
+
+Kept in `results/rejected.csv`, not in the table above.
+
+| clients | pattern | Mbit/s | latency ms | s/round | floor s | reason |
+|---:|---|---:|---:|---:|---:|---|
+| 16 | star | 100 | 20 | 0.05 | 1.38 | first run of this configuration: tc shaping evidently not applied (0.05 s/round for 33 MB at 100 Mbit/s); replaced by a re-run |
 
 ### 4 clients, 10 Mbit/s, 20 ms
 

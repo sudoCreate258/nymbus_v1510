@@ -5,7 +5,7 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends mininet openvswitch-switch python3 python3-numpy \
-       iproute2 iputils-ping procps kmod bridge-utils \
+       iproute2 iputils-ping procps kmod bridge-utils iperf3 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /lab
 COPY fl_node.py fl_lab.py run.sh ./
