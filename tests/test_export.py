@@ -182,10 +182,15 @@ def test_download_requires_login_and_get(client_in, db):
 
 
 def test_recent_page_lists_snapshots(client_in, mike):
-    """Regression: a snapshot (a date, not a datetime) on the Recent page."""
-    seed(mike)
+    """Regression: a snapshot (a date, not a datetime) on the Recent page.
+
+    Dated 3 days before today (local), not a fixed date, so it stays inside the page's 14-day window."""
+    from django.utils import timezone as tz
+    day = tz.now().astimezone(mike.tzinfo).date() - datetime.timedelta(days=3)
+    save_record(DailySnapshot(contributor=mike, date=day, source="manual", sleep_score=80))
     page = client_in.get(reverse("ui:recent"))
-    assert page.status_code == 200 and b"daily snapshot from 10 Nov" in page.content
+    expected = f"daily snapshot from {day.day} {day:%b}".encode()
+    assert page.status_code == 200 and expected in page.content
 
 
 @pytest.mark.parametrize("name", ["api_today", "api_trends", "api_recent"])
