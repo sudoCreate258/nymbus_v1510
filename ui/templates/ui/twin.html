@@ -1,9 +1,14 @@
 {% extends "ui/base.html" %}
+{% load static %}
 {% block title %}dtom {{ v.day|date:"Y-m-d" }} - Twin{% endblock %}
 {% block content %}
 <h1>Posture and load: {{ v.day|date:"Y-m-d" }}</h1>
 <p class="msg msg-warning" role="note"><strong>Estimated by dtom, not a clinical measurement.</strong> Values come from your own cameras; "–" means dtom could not measure it.</p>
 <p><a href="?day={{ prev|date:'Y-m-d' }}">Previous day</a> · <a href="?day={{ next|date:'Y-m-d' }}">Next day</a></p>
+<div id="twin-live" data-url="{% url 'ui:twin_data' %}?day={{ v.day|date:'Y-m-d' }}" aria-live="polite">
+<p class="note" id="twin-updated">Refreshes every 30 seconds.</p>
+{% if v.extras %}<h2>Latest readings</h2>
+<dl class="flags" id="twin-extras">{% for e in v.extras %}<dt>{{ e.key }}</dt><dd><code>{{ e.value }}</code></dd>{% endfor %}</dl>{% endif %}
 {% if not v.summary.minutes %}
 <p>No dtom minutes on this day.</p>
 {% else %}
@@ -37,6 +42,8 @@
 </table>
 </div>
 {% endif %}
+</div>
+<script src="{% static 'ui/twin.js' %}" defer></script>
 <details>
   <summary>Delete my minutes…</summary>
   <form method="post" action="{% url 'ui:twin_erase' %}" class="stack">

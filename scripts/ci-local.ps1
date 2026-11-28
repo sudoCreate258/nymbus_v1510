@@ -26,7 +26,7 @@ if ($failed.Count -gt 0) {
 if ($status -eq 0) {
     # JavaScript syntax (official node image; the scripts are not run in a browser here).
     $root = (Get-Location).Path
-    $js = docker run --rm -v "${root}:/w" -w /w node:22-alpine sh -c "node --check ui/static/ui/offline.js && node --check .agents/sw-rendered.js && echo 'JavaScript syntax OK'" 2>&1 | ForEach-Object { "$_" }
+    $js = docker run --rm -v "${root}:/w" -w /w node:22-alpine sh -c "node --check ui/static/ui/offline.js && node --check ui/static/ui/twin.js && node --check .agents/sw-rendered.js && echo 'JavaScript syntax OK'" 2>&1 | ForEach-Object { "$_" }
     $status = $LASTEXITCODE
     $out = @($out) + @($js)
 }

@@ -2,6 +2,7 @@
 """Owner page for dtom data (027 Part C): /twin/?day=YYYY-MM-DD. Read-only, server-rendered, no script.
 Estimated by dtom from the owner's cameras, not a clinical measurement."""
 import datetime
+import json
 
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
@@ -20,6 +21,37 @@ REGION_LABELS = {"neck": "Neck", "back": "Back", "shL": "Left shoulder", "shR": 
 
 def _fmt(v, digits=1):
     return "–" if v is None else f"{v:.{digits}f}"
+
+EXTRA_KEYS = ("activity", "lower_body", "relief", "free_stretch", "net", "drive")  # 031 Part B, shown when present
+
+
+def day_minutes(contributor, day):
+    tz = contributor.tzinfo
+    start = datetime.datetime.combine(day, datetime.time(0), tzinfo=tz)
+    return list(TwinMinute.objects.current().filter(contributor=contributor, t_start__gte=start,
+                                                    t_start__lt=start + datetime.timedelta(days=1)).order_by("t_start"))
+
+
+def day_data(contributor, day):
+    """The day as JSON-ready data (031 Part B): values as stored, nulls stay null; the page formats them."""
+    minutes = day_minutes(contributor, day)
+    docs = [m.data for m in minutes]
+    rows = []
+    for m in minutes[-MAX_ROWS:]:
+        d = m.data
+        rows.append({"t_start": m.t_start.isoformat(), "time": m.t_start.astimezone(contributor.tzinfo).strftime("%H:%M"),
+                     "posture": d.get("posture"), "load_pct_avg": d.get("load_pct_avg"),
+                     "blinks_per_min": (d.get("face") or {}).get("blinks_per_min"),
+                     "screen_pct": ((d.get("face") or {}).get("looking_pct") or {}).get("screen"),
+                     "events": len(d.get("events") or []),
+                     "extras": {k: d[k] for k in EXTRA_KEYS if k in d}})
+    latest = {}
+    for d in docs:  # the newest value of each extra field that dtom sent today
+        latest.update({k: d[k] for k in EXTRA_KEYS if k in d})
+    return {"day": day.isoformat(), "summary": summarize_day(docs), "rows": rows,
+            "hidden_rows": max(0, len(minutes) - MAX_ROWS),
+            "spark": {r: sparkline([(d.get("load_pct_avg") or {}).get(r) for d in docs]) for r in REGIONS},
+            "extras": latest}
 
 
 def day_view(contributor, day):
@@ -46,7 +78,12 @@ def day_view(contributor, day):
                      "events": len(d.get("events") or [])})
     samples = list(PostureSample.objects.current().filter(contributor=contributor, at__gte=start, at__lt=end)
                    .order_by("at"))
-    return {"day": day, "summary": s, "sitting": _fmt(s["sitting_min"], 0), "blinks": _fmt(s["blinks_per_min"]),
+    latest = {}
+    for d in docs:
+        latest.update({k: d[k] for k in EXTRA_KEYS if k in d})
+    extras = [{"key": k, "value": json.dumps(latest[k], sort_keys=True)} for k in EXTRA_KEYS if k in latest]
+    return {"day": day, "summary": s, "extras": extras, "sitting": _fmt(s["sitting_min"], 0),
+            "blinks": _fmt(s["blinks_per_min"]),
             "screen": _fmt(s["screen_pct"], 0), "regions": regions, "rows": rows,
             "hidden_rows": max(0, len(minutes) - MAX_ROWS), "samples": samples}
 
@@ -81,6 +118,25 @@ def erase_page(request):
         return render(request, "ui/twin_erase.html", _context(
             contributor, counts=counts, total=sum(counts.values()), since=since, until=until, raw_from=raw_from,
             raw_to=raw_to))
+
+
+@require_GET
+def twin_data(request):
+    """GET /twin/data.json?day=YYYY-MM-DD: the day for the page's 30-second refresh. Same login (403 JSON
+    when logged out), the instance's contributor only, no-store."""
+    from django.http import JsonResponse
+
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "login required"}, status=403)
+    contributor = contributor_for(request.user)
+    try:
+        day = datetime.date.fromisoformat(request.GET.get("day", ""))
+    except ValueError:
+        day = timezone.now().astimezone(contributor.tzinfo).date()
+    resp = JsonResponse({"contributor": contributor.handle, "label": "estimated by dtom, not a clinical measurement",
+                         **day_data(contributor, day)})
+    resp["Cache-Control"] = "no-store"
+    return resp
 
 
 @login_required
