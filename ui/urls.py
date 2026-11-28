@@ -24,6 +24,7 @@ urlpatterns = [
     path("provenance/", provenance_views.provenance_page, name="provenance"),
     path("body/", body.body_page, name="body"),
     path("twin/", twin_page.twin_page, name="twin"),
+    path("twin/erase/", twin_page.erase_page, name="twin_erase"),
     path("statement/download/", ledger_views.statement_download, name="statement_download"),
     path("api/v0/today", views.api_today, name="api_today"),
     path("api/twin/minute", twin_ingest.minute, name="twin_minute_ingest"),
