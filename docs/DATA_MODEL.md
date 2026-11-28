@@ -324,6 +324,27 @@ One minute of dtom summary (nymbus.twin_minute.v1), as given. Received live in 0
 | `t_end` | datetime (UTC) | required |  |  |
 | `data` | JSON | required |  | The minute document as given. |
 
+### WearableDay (`wearable_day`)
+
+One day from the watch (nymbus.wearable_day.v1, 031 Part C), from Samsung Health's "Download personal data" export. The night is the sleep that ended on `date` (local). Everything the export does not contain is null; nothing is derived or filled in. Re-import supersedes the date.
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `date` | date | required |  |  |
+| `source` | text (max 16) | default `samsung_health` |  |  |
+| `sleep_start` | datetime (UTC) | optional |  |  |
+| `sleep_end` | datetime (UTC) | optional |  |  |
+| `sleep_total_min` | int >= 0 | optional | <= 1440 |  |
+| `stages_min` | JSON | optional |  | awake/light/deep/rem minutes, when exported. |
+| `resting_hr` | int >= 0 | optional | >= 20; <= 150 |  |
+| `hrv_ms` | decimal(5,1) | optional | >= 0 |  |
+| `steps` | int >= 0 | optional |  |  |
+
 ### Grant (`grant`)
 
 Permission for one simulated recipient to read one data category, for a stated purpose.

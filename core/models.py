@@ -946,6 +946,44 @@ class PostureSample(ProvenancedRecord):
             raise ValidationError({"capture_cid": "Must be a twin capture of the same contributor."})
 
 
+class WearableDay(ProvenancedRecord):
+    """One day from the watch (nymbus.wearable_day.v1, 031 Part C), from Samsung Health's
+    "Download personal data" export. The night is the sleep that ended on `date` (local). Everything
+    the export does not contain is null; nothing is derived or filled in. Re-import supersedes the date."""
+
+    record_kind = "wearable_day"
+    SCHEMA = "nymbus.wearable_day.v1"
+
+    date = models.DateField()
+    source = models.CharField(max_length=16, default="samsung_health")
+    sleep_start = models.DateTimeField(null=True, blank=True)
+    sleep_end = models.DateTimeField(null=True, blank=True)
+    sleep_total_min = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(1440)])
+    stages_min = models.JSONField(null=True, blank=True, help_text="awake/light/deep/rem minutes, when exported.")
+    resting_hr = models.PositiveSmallIntegerField(null=True, blank=True,
+                                                  validators=[MinValueValidator(20), MaxValueValidator(150)])
+    hrv_ms = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True,
+                                 validators=[MinValueValidator(0)])
+    steps = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-date"]
+
+    def __str__(self):
+        return f"watch day {self.date} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.sleep_start, datetime.datetime) and isinstance(self.sleep_end, datetime.datetime):
+            if self.sleep_end <= self.sleep_start:
+                raise ValidationError({"sleep_end": "must be after sleep_start"})
+        if self.stages_min is not None:
+            ok = isinstance(self.stages_min, dict) and set(self.stages_min) <= {"awake", "light", "deep", "rem"} and all(
+                isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in self.stages_min.values())
+            if not ok:
+                raise ValidationError({"stages_min": "minutes per stage (awake, light, deep, rem)"})
+
+
 class Erasure(models.Model):
     """The owner erased dtom records (031 Part A): the one explicit exception to immutability.
 
