@@ -34,7 +34,7 @@ def off(module_id):
 
 
 def test_registry_lists_the_three_first_modules():
-    assert list(registry()) == ["probes", "zone", "training"]
+    assert list(registry()) == ["probes", "zone", "training", "chess", "dtom"]
     for manifest in registry().values():
         assert manifest["version"] and manifest["compute"]["profile"] == "on-demand"
         assert all({"kind", "category"} <= set(r) for r in manifest["reads"] + manifest["writes"])
@@ -42,7 +42,7 @@ def test_registry_lists_the_three_first_modules():
 
 def test_every_manifest_file_is_valid_json_and_validates():
     files = sorted((ROOT / "modules").glob("*/module.json"))
-    assert len(files) == 3
+    assert len(files) == 5
     for path in files:
         validate(json.loads(path.read_text(encoding="utf-8")), str(path))
 
@@ -62,9 +62,9 @@ def test_invalid_manifests_are_rejected(broken):
 def test_ownership_and_defaults(db):
     assert owner_of("checkins", "probe") == "probes" and owner_of("checkins", "work") == "zone"
     assert owner_of("checkins", "snapshot") is None  # core
-    assert enabled_ids() == ["probes", "zone", "training"]  # on by default
+    assert enabled_ids() == ["probes", "zone", "training", "chess", "dtom"]  # on by default
     off("zone")
-    assert enabled_ids() == ["probes", "training"]
+    assert enabled_ids() == ["probes", "training", "chess", "dtom"]
     assert not is_on("checkins", "work") and is_on("checkins", "snapshot")
 
 

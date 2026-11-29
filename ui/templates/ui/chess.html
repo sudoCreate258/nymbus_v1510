@@ -1,0 +1,22 @@
+{% extends "ui/base.html" %}
+{% block title %}Chess - Twin{% endblock %}
+{% block content %}
+<h1>Chess</h1>
+<p>{{ c.n_games }} games stored, {{ c.n_undated }} undated (not in the weekly view)</p>
+{% if c.weeks %}
+<table>
+  <thead><tr><th>Week of</th><th>Games</th><th>Win rate</th><th>First costly blunder (mean move)</th><th>Costly blunders per game</th><th>Mean sleep score</th><th>Flag</th></tr></thead>
+  <tbody>
+  {% for w in c.weeks %}
+  <tr><td>{{ w.week|date:"j M Y" }}</td><td>{{ w.games }}</td><td>{{ w.win_rate|floatformat:0 }}%</td>
+    <td>{{ w.first_blunder_mean|floatformat:1|default_if_none:"" }}</td><td>{{ w.blunders_per_game|floatformat:2|default_if_none:"" }}</td>
+    <td>{{ w.sleep_mean|floatformat:0|default_if_none:"" }}</td><td>{% if w.flag != "none" %}{{ w.flag }}{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% for title, svg in c.charts %}
+<figure class="chart-box"><figcaption><strong>{{ title }}</strong></figcaption>{{ svg|safe }}</figure>
+{% endfor %}
+{% else %}<p>No dated games yet.</p>{% endif %}
+<p class="source">Source: chess_game records (current), daily snapshots. {{ disclaimer }}</p>
+{% endblock %}

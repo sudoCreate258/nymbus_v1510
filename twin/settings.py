@@ -69,6 +69,8 @@ INSTALLED_APPS = [
     "modules.probes",
     "modules.zone",
     "modules.training",
+    "modules.chess",
+    "modules.dtom",
     "backup",
     "ledger",
 ]
@@ -99,6 +101,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "ui.context.modules_on",
             ],
         },
     },
