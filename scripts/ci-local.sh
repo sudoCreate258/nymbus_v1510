@@ -15,7 +15,28 @@ fi
 echo "Local CI gate on $commit$dirty"
 mkdir -p .agents  # host-owned before containers write into it (on Linux they write as root)
 
-out=$(docker compose run --rm -T web sh -c "pytest -q -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1)
+# One gate at a time: two runs share the same test database and break each other
+# (28-29 Nov: a background run plus the pre-push run gave 860+ errors). mkdir is an atomic lock on every OS.
+lock=.agents/ci-local.lock
+if ! mkdir "$lock" 2>/dev/null; then
+  other=$(cat "$lock/pid" 2>/dev/null)
+  if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+    echo "Local CI gate: another run is in progress (pid $other). Wait for it; don't start a second one."
+    exit 1
+  fi
+  rm -rf "$lock"; mkdir "$lock"  # left over from a killed run
+fi
+echo $$ > "$lock/pid"
+trap 'rm -rf "$lock"' EXIT INT TERM
+# A gate killed partway (e.g. a push timed out) leaves its one-off test container running on the test database.
+# With the lock held, no other gate is live, so any leftover one-off web container is an orphan: remove it.
+orphans=$(docker ps -q --filter "name=$(basename "$(pwd)")-web-run-" 2>/dev/null)
+if [ -n "$orphans" ]; then
+  echo "Local CI gate: removing leftover test container(s) from a killed run"
+  docker rm -f $orphans >/dev/null
+fi
+
+out=$(docker compose run --rm -T web sh -c "python scripts/reset_test_db.py && pytest -q -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1)
 status=$?
 if [ $status -eq 0 ]; then
   # JavaScript syntax (official node image; the scripts are not run in a browser here).
