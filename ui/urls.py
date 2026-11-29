@@ -2,7 +2,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from . import body, ledger_views, provenance_views, twin_ingest, twin_page, views
+from . import body, chess_page, ledger_views, provenance_views, twin_ingest, twin_page, views
 
 app_name = "ui"
 
@@ -23,6 +23,7 @@ urlpatterns = [
     path("statement/", ledger_views.statement_page, name="statement"),
     path("provenance/", provenance_views.provenance_page, name="provenance"),
     path("body/", body.body_page, name="body"),
+    path("chess/", chess_page.chess_page, name="chess"),
     path("twin/", twin_page.twin_page, name="twin"),
     path("twin/erase/", twin_page.erase_page, name="twin_erase"),
     path("twin/data.json", twin_page.twin_data, name="twin_data"),

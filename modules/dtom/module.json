@@ -1,0 +1,15 @@
+{
+  "id": "dtom",
+  "name": "Posture (dtom)",
+  "version": "1.0.0",
+  "description": "Posture and load estimates from the owner's cameras: twin minutes, posture samples and captures. Turning it off keeps every record.",
+  "reads": [
+    {"kind": "twin_minute", "category": "posture"},
+    {"kind": "posture_sample", "category": "posture"},
+    {"kind": "twin_capture", "category": "posture"}
+  ],
+  "writes": [],
+  "compute": {"profile": "on-demand", "hint": "cpu"},
+  "shares": [],
+  "ui": {"checkins": [], "home": [], "charts": []}
+}
