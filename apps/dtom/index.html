@@ -109,7 +109,7 @@
       <button id="recPose">Record posture (3 s)</button> <span class="muted" id="poseInfo">0 postures recorded</span></div>
     <div class="row"><button id="romBtn">Free stretch (3 min)</button> <select id="romLabel"><option>morning</option><option>evening</option><option>after desk</option><option>after training</option><option>other</option></select>
       <span class="muted" id="romInfo">Move however feels tight. dtom keeps the furthest position you hold for 1 s at each joint.</span></div>
-    <div class="row"><button id="calExport">Export calibration</button> <button id="calImport">Import calibration</button><input type="file" id="calFile" accept=".json,application/json" style="display:none">
+    <div class="row"><button id="calExport">Export calibration</button> <button id="calImport">Import calibration</button><button id="calApply" style="display:none">Apply import</button><input type="file" id="calFile" accept=".json,application/json" style="display:none">
       <span class="muted" id="calInfo">Moves your scan, tilt, upright and settings to another browser or machine (no token, no minutes).</span></div>
     <div class="row"><span class="muted">View</span>
       <button data-view="front">Front</button><button data-view="quarter">3/4</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="top">Top</button>
@@ -523,16 +523,35 @@ $('romBtn').onclick=()=>{if(ROM.on){romStop();return;}ROM.on=true;ROM.t0=perform
 setInterval(()=>{try{romStep();}catch(e){}},50);
 // ---- calibration export / import (no token, no minutes, no queue)
 const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff',ROM_KEY];
-$('calExport').onclick=()=>{const o={schema:'nymbus.dtom_calibration.v1',exported_at:new Date().toISOString(),keys:{}};
-  for(const k of CAL_KEYS){const v=localStorage.getItem(k);if(v!=null)o.keys[k]=v;}
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download='dtom-calibration.json';a.click();
+$('calExport').onclick=()=>{const o={format:'dtom-calibration',version:1,exported_at:new Date().toISOString(),keys:{}};
+  for(const k of CAL_KEYS){try{const v=localStorage.getItem(k);if(v!=null)o.keys[k]=JSON.parse(v);}catch(e){}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download=`dtom-calibration-${o.exported_at.slice(0,10)}.json`;a.click();
   $('calInfo').textContent=`Exported ${Object.keys(o.keys).length} items. Keep the file private: it contains your body measurements.`;};
+let calPending=null;
+function calPreview(k){const t=k['nymbus.twin.v1']||{},st=t.set||{},cams=new Set();
+  for(const id of Object.keys(st)){const m=/^([a-z])(Turn|Flip|Back|Mirror)$/.exec(id);if(m)cams.add(m[1].toUpperCase());const z=/^z([A-Z])$/.exec(id);if(z)cams.add(z[1]);}
+  for(const id of Object.keys(k['nymbus.yawoff']||{}))if(/^[A-Za-z]$/.test(id))cams.add(id.toUpperCase());
+  const sc=t.scan&&t.scan.done&&t.savedAt?'scan from '+new Date(t.savedAt).toISOString().slice(0,10):'no scan';
+  return `${sc}, cameras ${[...cams].sort().join(', ')||'none'}, mass ${st.massKg?'set':'not set'}`;}
+function calValidate(o){
+  if(!o||typeof o!=='object'||o.format!=='dtom-calibration')throw new Error('not a dtom calibration file');
+  if(o.version!==1)throw new Error('unsupported calibration version '+o.version);
+  if(!o.keys||typeof o.keys!=='object'||Array.isArray(o.keys))throw new Error('calibration values are missing');
+  const k={};for(const key of CAL_KEYS){if(!(key in o.keys))continue;const v=o.keys[key];
+    if(v===null||typeof v!=='object')throw new Error('wrong value type for '+key);
+    if(key==='nymbus.twin.v1'){if(Array.isArray(v)||(v.set!=null&&typeof v.set!=='object')||(v.scan!=null&&typeof v.scan!=='object')||(v.savedAt!=null&&typeof v.savedAt!=='number'))throw new Error('wrong value type for '+key);}
+    else if(key===ROM_KEY){if(!Array.isArray(v))throw new Error('wrong value type for '+key);}
+    else if(Array.isArray(v))throw new Error('wrong value type for '+key);
+    k[key]=v;}
+  if(!Object.keys(k).length)throw new Error('no calibration values in file');
+  return k;}
 $('calImport').onclick=()=>$('calFile').click();
-$('calFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const o=JSON.parse(await f.text());
-    if(o.schema!=='nymbus.dtom_calibration.v1'||typeof o.keys!=='object')throw new Error('not a dtom calibration file');
-    let n=0;for(const [k,v] of Object.entries(o.keys))if(CAL_KEYS.includes(k)&&typeof v==='string'){JSON.parse(v);localStorage.setItem(k,v);n++;}
-    $('calInfo').textContent=`Imported ${n} items. Reloading…`;window.__noSave=true;setTimeout(()=>location.replace(location.pathname),600);}
-  catch(err){$('calInfo').textContent='Import failed: '+err.message;}};
+$('calFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';calPending=null;$('calApply').style.display='none';if(!f)return;
+  try{const k=calValidate(JSON.parse(await f.text()));calPending=k;$('calInfo').textContent='Import preview: '+calPreview(k)+'. Click Apply import to replace your current calibration.';$('calApply').style.display='';}
+  catch(err){$('calInfo').textContent='Import rejected, nothing changed: '+err.message;}};
+$('calApply').onclick=()=>{if(!calPending)return;
+  for(const [k,v] of Object.entries(calPending))localStorage.setItem(k,JSON.stringify(v));
+  calPending=null;$('calInfo').textContent='Imported. Reloading…';window.__noSave=true;setTimeout(()=>location.replace(location.pathname),600);};
 function strainLines(){
   const p=strain.pct,f=v=>v.toFixed(0)+'%',col=v=>v<10?'rgba(126,217,87,.9)':v<20?'rgba(255,179,71,.95)':'rgba(255,110,100,.95)';
   const worst=Math.max(p.neck,p.back,p.shL,p.shR),out=strain.noSide?[['neck & low-back load: need a camera to see your side (hips + shoulders)','rgba(238,243,238,.6)']]:[];out.push([`muscle load (est., % of max): neck ${f(p.neck)} · low back ${f(p.back)} · L shoulder ${f(p.shL)} · R shoulder ${f(p.shR)}`+(strain.desk?' (forearms assumed resting on desk)':''),col(worst)]);
