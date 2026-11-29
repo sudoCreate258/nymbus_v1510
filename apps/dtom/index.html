@@ -109,6 +109,9 @@
       <button id="recPose">Record posture (3 s)</button> <span class="muted" id="poseInfo">0 postures recorded</span></div>
     <div class="row"><button id="romBtn">Free stretch (3 min)</button> <select id="romLabel"><option>morning</option><option>evening</option><option>after desk</option><option>after training</option><option>other</option></select>
       <span class="muted" id="romInfo">Move however feels tight. dtom keeps the furthest position you hold for 1 s at each joint.</span></div>
+    <div class="row"><button id="fsBtn" title="records the angle you actually hold for 1 s (within +/-3 deg), per joint and side">Free stretch (held 1 s)</button>
+      <span class="muted" id="fsInfo">Hold each position for 1 s. Quick spikes are ignored.</span></div>
+    <div id="fsPanel" class="muted" style="display:none"></div>
     <div class="row"><button id="calExport">Export calibration</button> <button id="calImport">Import calibration</button><button id="calApply" style="display:none">Apply import</button><input type="file" id="calFile" accept=".json,application/json" style="display:none">
       <span class="muted" id="calInfo">Moves your scan, tilt, upright and settings to another browser or machine (no token, no minutes).</span></div>
     <div class="row"><span class="muted">View</span>
@@ -521,6 +524,42 @@ function romLines(){if(ROM.on)return [['free stretch running: move into what fee
     ...(L.flags.length?L.flags.map(t=>['• '+t,'rgba(255,179,71,.95)']):[['• no stiffness flags','rgba(126,217,87,.9)']])];}
 $('romBtn').onclick=()=>{if(ROM.on){romStop();return;}ROM.on=true;ROM.t0=performance.now();ROM.win={};ROM.best={};ROM.lunge={};$('romBtn').textContent='Stop free stretch';};
 setInterval(()=>{try{romStep();}catch(e){}},50);
+// ---- free stretch (held): per joint and side, the peak angle HELD >= 1 s (every frame in the window within +/-3 deg of it).
+// Uses romValues() (the existing angle code). Estimates for your own trends, not a norm and not a diagnosis.
+const FS_KEY='nymbus.fs.best.v1',FS_TOL=3,FS_HOLD=1000,FS_GAP=10,FS_LEAN=10,FS_HIP=/^(ham|hipFlex|quad)[LR]$/;
+const FS={on:false,win:{},held:{},hold:{},notes:{},t0:null,summary:null,show:false};
+const fsBest=()=>{try{return JSON.parse(localStorage.getItem(FS_KEY)||'{}');}catch(e){return {};}};
+function fsFeed(t,vals,ctx){ctx=ctx||{};if(FS.t0==null)FS.t0=t;
+  for(const [k,x] of Object.entries(vals)){if(!isFinite(x))continue;const w=FS.win[k]||(FS.win[k]=[]);w.push([t,x]);
+    while(w.length>1&&t-w[1][0]>=FS_HOLD)w.shift();
+    const flat=t-w[0][0]>=FS_HOLD&&(()=>{const xs=w.map(p=>p[1]).sort((a,b)=>a-b),med=xs[xs.length>>1];return xs[0]>=med-FS_TOL&&xs[xs.length-1]<=med+FS_TOL?med:null;})();
+    FS.hold[k]=flat!=null;
+    if(flat!=null){if(!(k in FS.held)||flat>FS.held[k])FS.held[k]=flat;
+      if(FS_HIP.test(k)&&Math.abs(flat-FS.held[k])<=FS_TOL){for(const [nb,v] of [['trunk',ctx.trunk],['pelvis',ctx.pelvis]])
+        if(v!=null&&Math.abs(v)>FS_LEAN){const n=FS.notes[k+':'+nb]||(FS.notes[k+':'+nb]={joint:k,segment:nb,max_deg:0});n.max_deg=Math.max(n.max_deg,Math.round(Math.abs(v)));}}}}}
+function fsPairs(){const o=[];for(const base of new Set(Object.keys(FS.held).map(k=>k.slice(0,-1)))){
+    const L=FS.held[base+'L'],R=FS.held[base+'R'],e={joint:base,left_deg:L==null?null:Math.round(L),right_deg:R==null?null:Math.round(R),gap_deg:null,gap_pct:null,flag:false};
+    if(L!=null&&R!=null){const g=Math.abs(L-R),m=Math.max(L,R);e.gap_deg=Math.round(g*10)/10;e.gap_pct=m>0?Math.round(g/m*1000)/10:null;e.flag=e.gap_pct!=null&&e.gap_pct>FS_GAP;}o.push(e);}
+  return o;}
+function fsSummary(){const best=fsBest(),rel={};for(const [k,x] of Object.entries(FS.held))rel[k]=best[k]>0?Math.round(Math.min(1,Math.max(0,x/Math.max(best[k],x)))*100):100;
+  return {tolerance_deg:FS_TOL,hold_ms:FS_HOLD,held_peak_deg:Object.fromEntries(Object.entries(FS.held).map(([k,x])=>[k,Math.round(x)])),
+    sides:fsPairs(),relative_to_your_best_pct:rel,compensation:Object.values(FS.notes),note:'relative to your own best held range, not a norm; webcam estimate'};}
+const FSJ={11:'shoulder',12:'shoulder',23:'hipFlex',24:'hipFlex',25:'kneeFlex',26:'kneeFlex',27:'calf',28:'calf'};
+function fsRGB(i){const b=FSJ[i],q=b&&FS.rel?.[b+(i%2?'R':'L')];   // MediaPipe: odd index = the subject's right
+  if(q==null)return [150,165,175];const f=q/100;return [Math.round(255-105*f),Math.round(179-14*f),Math.round(71+104*f)];}
+function fsRender(){const S=FS.summary||fsSummary(),el=$('fsPanel');el.style.display='block';
+  const rows=S.sides.map(e=>`<div>${e.joint}: left ${e.left_deg??'–'}° · right ${e.right_deg??'–'}°`+(e.gap_deg!=null?` · gap ${e.gap_deg}° (${e.gap_pct}%)`:'')+(e.flag?' <b style="color:#ffb347">gap &gt; 10%</b>':'')+'</div>').join('');
+  const nt=S.compensation.map(n=>`<div>note: ${n.joint} held while ${n.segment} moved ${n.max_deg}° from upright</div>`).join('');
+  el.innerHTML=`<b>Held ranges</b> (stiffness map: relative to your best)`+(rows||'<div>nothing held yet</div>')+nt;}
+function fsStart(){FS.on=true;FS.win={};FS.held={};FS.hold={};FS.notes={};FS.t0=null;FS.summary=null;FS.rel=null;FS.show=false;$('fsBtn').textContent='Stop free stretch (held)';}
+function fsStop(){if(!FS.on)return;FS.on=false;$('fsBtn').textContent='Free stretch (held 1 s)';FS.summary=fsSummary();FS.rel=FS.summary.relative_to_your_best_pct;
+  const b=fsBest();for(const [k,x] of Object.entries(FS.held))b[k]=Math.max(b[k]||0,Math.round(x));try{localStorage.setItem(FS_KEY,JSON.stringify(b));}catch(e){}
+  FS.show=true;MINUTE.free_stretch_held=FS.summary;fsRender();$('fsInfo').textContent=`Saved. Shading on the body is relative to your best${Object.keys(b).length&&Object.keys(FS.held).length?'':' (first session = your baseline)'}.`;}
+$('fsBtn').onclick=()=>FS.on?fsStop():fsStart();
+window.__fs={start:fsStart,feed:fsFeed,stop:fsStop,FS};   // test hook: inject synthetic angle streams
+setInterval(()=>{try{if(!FS.on)return;const fresh=strain.last&&performance.now()-strain.last<800&&!strain.noSide;
+  fsFeed(performance.now(),romValues(),{trunk:fresh?strain.metric?.back:null});$('fsInfo').textContent=`Held ranges: ${Object.keys(FS.held).length} joints`;if(performance.now()-FS.t0>0&&Math.floor(performance.now()/1000)%2===0)fsRender();}catch(e){}},50);
+
 // ---- calibration export / import (no token, no minutes, no queue)
 const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff',ROM_KEY];
 $('calExport').onclick=()=>{const o={format:'dtom-calibration',version:1,exported_at:new Date().toISOString(),keys:{}};
@@ -939,7 +978,7 @@ function loopBody(){
   else if(scan.active||(tv==='model'&&scan.done))drawBody();
   else if(tv==='guide')drawGuide();
   else if(tv==='coach'&&scan.done&&shadow.ready)coachStep();
-  else if(tv==='puppet'&&scan.done&&shadow.ready)drawBody(puppetPose(),$('strainView').checked?{rgbOf:strainRGB}:{});
+  else if(tv==='puppet'&&scan.done&&shadow.ready)drawBody(puppetPose(),FS.show?{rgbOf:fsRGB}:$('strainView').checked?{rgbOf:strainRGB}:{});
   else drawTwin(shadow.ready?shadow:null);
   if(frame%15===0&&views.length){samples.push({t:new Date().toISOString(),primary,posture:$('posture').textContent,angles:round(fused),   /* angles: raw per-camera, before tilt correction */
     corrected:strain.last&&performance.now()-strain.last<1000?{trunk_lean_deg:Math.round(strain.metric.back),head_forward_cm:Math.round(strain.metric.neck*10)/10,side_view:!strain.noSide,load_pct:round(strain.pct)}:null});$('count').textContent=samples.length+' samples';}
@@ -1800,7 +1839,7 @@ function exportJSON(){
   const out={schema:'nymbus.twin_capture.v1',exported_at:new Date().toISOString(),
     cameras:CAMS.filter(c=>!c.off).map(c=>c.sel.selectedOptions[0]?.textContent||c.key),
     estimate:'3D joint angles fused from up to two webcams; not a clinical measurement',
-    note:$('note').value||null,free_stretch_sessions:romSessions(),standing_model:standing,after_scan:after,seat:shadow.seat,
+    note:$('note').value||null,free_stretch_sessions:romSessions(),free_stretch:FS.summary||fsSummary(),standing_model:standing,after_scan:after,seat:shadow.seat,
     body_model:scan.done?{bone_lengths_m:Object.fromEntries(Object.keys(BONE_DEF).map(b=>[b,median(scan.len[b])&&Math.round(median(scan.len[b])*1000)/1000])),
       coverage:Object.fromEntries(Object.entries(coverage()).map(([k,v])=>[k,Math.round(v*100)/100])),
       range_of_motion_deg:Object.fromEntries(Object.entries(scan.rom).map(([k,r])=>[k,{min:Math.round(r.min),max:Math.round(r.max)}]))}:null,

@@ -119,3 +119,47 @@ def test_calibration_export_import_roundtrip_and_bad_file_rejected(page_url, tmp
             assert page.evaluate("localStorage.getItem('nymbus.yawoff')") == before
         finally:
             browser.close()
+
+
+def _fs_run(page_url, script):
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(page_url) else r.abort())
+            page.goto(page_url + "/index.html")
+            out = page.evaluate(script)
+            assert errors == []
+            return out
+        finally:
+            browser.close()
+
+
+# synthetic angle stream: seg = [(seconds, {joint: degrees}, ctx)], fed every 50 ms through the page's fsFeed
+FS_STREAM = """(segs)=>{window.__noSave=true;localStorage.removeItem('nymbus.fs.best.v1');__fs.start();let t=1000;
+  for(const [sec,v,c] of segs){for(let i=0;i<sec*20;i++){__fs.feed(t,v,c||{});t+=50;}}
+  __fs.stop();return {s:__fs.FS.summary,html:document.getElementById('fsPanel').innerHTML};}"""
+
+
+def test_free_stretch_ignores_short_spike_and_counts_1_2s_hold(page_url):
+    r = _fs_run(page_url, f"({FS_STREAM})([[2,{{hamL:20}}],[0.5,{{hamL:90}}],[2,{{hamL:20}}],"
+                          f"[1.2,{{hamR:60}}]])")
+    assert r["s"]["held_peak_deg"]["hamL"] == 20  # 0.5 s spike ignored
+    assert r["s"]["held_peak_deg"]["hamR"] == 60  # 1.2 s hold counts
+    assert "relative to your best" in r["html"]
+
+
+def test_free_stretch_gap_flag_over_10_percent(page_url):
+    r = _fs_run(page_url, f"({FS_STREAM})([[1.5,{{hamL:80,hamR:70,kneeFlexL:100,kneeFlexR:95}}]])")
+    ham = next(e for e in r["s"]["sides"] if e["joint"] == "ham")
+    knee = next(e for e in r["s"]["sides"] if e["joint"] == "kneeFlex")
+    assert ham["gap_deg"] == 10 and ham["gap_pct"] == 12.5 and ham["flag"] is True
+    assert knee["flag"] is False  # 5% gap
+
+
+def test_free_stretch_compensation_note_when_trunk_leans_over_10(page_url):
+    r = _fs_run(page_url, f"({FS_STREAM})([[1.5,{{hamL:70}},{{trunk:14}}],[1.5,{{hamR:70}},{{trunk:6}}]])")
+    notes = r["s"]["compensation"]
+    assert notes == [{"joint": "hamL", "segment": "trunk", "max_deg": 14}]
