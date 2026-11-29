@@ -86,7 +86,7 @@ def test_export_lines_are_self_verifying(mike):
     records = [json.loads(line) for line in lines[1:] if json.loads(line)["type"] == "record"]
     assert len(records) == sum(m.objects.count() for m in RECORD_MODELS) == 14
     assert all(verify_line(r) for r in records)
-    dtom = {"twin_capture", "posture_sample", "twin_minute", "wearable_day"}  # 027/031: own test files
+    dtom = {"twin_capture", "posture_sample", "twin_minute", "wearable_day", "chess_game"}  # 027/031/040: own test files
     assert {r["kind"] for r in records} == {m.record_kind for m in RECORD_MODELS} - dtom
     assert sum(json.loads(line)["type"] == "supersession" for line in lines) == 4
     snap = next(r for r in records if r["kind"] == "daily_snapshot" and r["fields"]["spo2"] == "96.5")

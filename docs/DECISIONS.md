@@ -9,6 +9,13 @@
 - 2026-11-11 — Milestones re-cut to fit Nymbus phase 1: M5 = simulated payout ledger (closes the phase 1 gate); hardening moves to M6.
 - 2026-11-11 — Ingestion is adapter-based: screenshot-parser YAML now, direct exports/APIs as later adapters.
 
+### 040 chess probe records (planner decision, 2026-11-28; builder notes)
+- Settled the open question "040 chess probe records": a new record type `ChessGame` (`chess_game`, source `chess`), not `ProbeSession` (its required `started_at` and puzzle metrics do not fit games). Nullable fields are in `OMIT_IF_NULL`; append-only trigger in migration `core/0022`.
+- Identity is `game_id`: same content is skipped, changed content is a Supersession that keeps the old values for fields the new file lacks. Import: `import_chess_games --file <path>`, both shapes of spec 026 R16.
+- Opponent: only HMAC-SHA256 under `TWIN_HASH_SALT`; with no salt `opponent_hash` is null and the import warns once.
+- Scoring reuses the M2 baseline math (`twin_metrics.probes`) on `user_costly_blunders` (higher = worse) and `first_user_costly_blunder_move` (lower = worse; blunder-free games excluded, not 0), over dated games in date order. Undated games are stored and counted, never scored. 026 R18 (weekly view) is left for a later brief.
+- Row-shape columns mapped (builder, checked against the owner's real file, counts only): 0 id, 1 date, 2 color, 3 result, 4 termination, 5 time control, 6 opening, 12 moves (SAN), 13 opponent. Columns 7-11 are integers the spec does not name (7 and 8 vary per game; 9-11 are constant); they are not stored. `plies` is not taken from col 7 (it does not equal the move count) and is not derived, so it stays null for row-shape games.
+
 ### Owner/planner answers to the M1 builder questions (2026-11-11)
 - **License: AGPL-3.0-or-later** (owner). `LICENSE` = the official text from https://www.gnu.org/licenses/agpl-3.0.txt, unmodified. Add `SPDX-License-Identifier: AGPL-3.0-or-later` to the README and to new source files.
 - **Post-sauna rule blocks:** weight_kg, body_fat_pct, skeletal_muscle_kg, bmr_kcal. Weight is included because sauna fluid loss skews it. spo2 and sleep/HR fields are not blocked.

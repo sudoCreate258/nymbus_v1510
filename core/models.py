@@ -984,6 +984,48 @@ class WearableDay(ProvenancedRecord):
                 raise ValidationError({"stages_min": "minutes per stage (awake, light, deep, rem)"})
 
 
+class ChessGame(ProvenancedRecord):
+    """One chess game from the owner's Twin Coach export (040; spec 026 R17), kind chess_game.
+
+    Only what the source file has: a missing value is null, never filled in or derived. The opponent's
+    name is never stored, only an HMAC-SHA256 under TWIN_HASH_SALT (null when no salt is set).
+    A re-import with changed content supersedes the stored game (by game_id)."""
+
+    record_kind = "chess_game"
+    OMIT_IF_NULL = ("played_on", "time_control", "user_color", "result", "termination", "opening", "plies",
+                    "castle_move", "first_user_costly_blunder_move", "user_costly_blunders",
+                    "opp_costly_blunders", "max_lead", "max_deficit", "san", "opponent_hash")
+
+    game_id = models.CharField(max_length=64)
+    source = models.CharField(max_length=16, default="chess")
+    played_on = models.DateField(null=True, blank=True)
+    time_control = models.CharField(max_length=32, null=True, blank=True)
+    user_color = models.CharField(max_length=1, null=True, blank=True, choices=[("w", "white"), ("b", "black")])
+    result = models.CharField(max_length=16, null=True, blank=True)
+    termination = models.CharField(max_length=64, null=True, blank=True)
+    opening = models.CharField(max_length=200, null=True, blank=True)
+    plies = models.PositiveSmallIntegerField(null=True, blank=True)
+    castle_move = models.PositiveSmallIntegerField(null=True, blank=True)
+    first_user_costly_blunder_move = models.PositiveSmallIntegerField(null=True, blank=True)
+    user_costly_blunders = models.PositiveSmallIntegerField(null=True, blank=True)
+    opp_costly_blunders = models.PositiveSmallIntegerField(null=True, blank=True)
+    max_lead = models.IntegerField(null=True, blank=True)
+    max_deficit = models.IntegerField(null=True, blank=True)
+    san = models.JSONField(null=True, blank=True, help_text="Moves in SAN, as a list of strings.")
+    opponent_hash = models.CharField(max_length=64, null=True, blank=True)
+
+    class Meta:
+        ordering = ["-played_on", "game_id"]
+
+    def __str__(self):
+        return f"chess game {self.game_id} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        if self.san is not None and not (isinstance(self.san, list) and all(isinstance(m, str) for m in self.san)):
+            raise ValidationError({"san": "a list of SAN move strings"})
+
+
 class Erasure(models.Model):
     """The owner erased dtom records (031 Part A): the one explicit exception to immutability.
 

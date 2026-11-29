@@ -23,6 +23,8 @@ def mike(db):
     seed_ledger(m)
     seed_dtom(m)  # 027: the dtom tables need rows too, or the row triggers have nothing to fire on
     call_command("import_samsung_health", str(SAMSUNG), stdout=StringIO())  # 031: wearable_day rows
+    call_command("import_chess_games", file=str(Path(__file__).resolve().parent / "fixtures" / "chess_games.SYNTHETIC.json"),
+                 stdout=StringIO(), stderr=StringIO())  # 040: chess_game rows
     return m
 
 

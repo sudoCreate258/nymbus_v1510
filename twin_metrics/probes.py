@@ -19,6 +19,8 @@ METRICS = {
         ("move_time_cv", HIGHER),
     ],
     "mini_puzzle": [("accuracy_pct", LOWER), ("median_solve_s", HIGHER)],
+    # 040: dated chess games, in date order. Games without a blunder have no first-blunder value (not 0).
+    "chess_game": [("user_costly_blunders", HIGHER), ("first_user_costly_blunder_move", LOWER)],
 }
 
 MIN_BASELINE = 10  # sessions in the window, and values per metric
