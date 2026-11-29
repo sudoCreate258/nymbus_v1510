@@ -20,6 +20,23 @@ docker compose exec web python manage.py createsuperuser
 
 Open http://localhost:8000/admin/ and log in with the superuser.
 
+## Daily start (Linux, e.g. lazarus)
+
+```bash
+bash scripts/doctor.sh   # read-only check of the machine and repo; fix anything it marks FIX
+bash scripts/up.sh       # build, start, migrate, seed the DEMO profile, print URLs
+```
+
+First time only: `bash scripts/env-init.sh` creates `.env`.
+
+## P1: network overhead of the camera twin
+
+dtom session exports (`twin-capture-*.json`, from "Export session JSON") carry a raw network log. Keep them in `data/inbox/` (gitignored) and summarise latency, loss and data per hour by link and camera:
+
+```bash
+python -m tools.p1_latency data/inbox/twin-capture-*.json --csv p1.csv
+```
+
 ## Test
 
 ```powershell
