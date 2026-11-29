@@ -345,6 +345,35 @@ One day from the watch (nymbus.wearable_day.v1, 031 Part C), from Samsung Health
 | `hrv_ms` | decimal(5,1) | optional | >= 0 |  |
 | `steps` | int >= 0 | optional |  |  |
 
+### ChessGame (`chess_game`)
+
+One chess game from the owner's Twin Coach export (040; spec 026 R17), kind chess_game.
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `game_id` | text (max 64) | required |  |  |
+| `source` | text (max 16) | default `chess` |  |  |
+| `played_on` | date | optional |  | OMIT_IF_NULL |
+| `time_control` | text (max 32) | optional |  | OMIT_IF_NULL |
+| `user_color` | text (max 1) | optional | one of: `w`, `b` | OMIT_IF_NULL |
+| `result` | text (max 16) | optional |  | OMIT_IF_NULL |
+| `termination` | text (max 64) | optional |  | OMIT_IF_NULL |
+| `opening` | text (max 200) | optional |  | OMIT_IF_NULL |
+| `plies` | int >= 0 | optional |  | OMIT_IF_NULL |
+| `castle_move` | int >= 0 | optional |  | OMIT_IF_NULL |
+| `first_user_costly_blunder_move` | int >= 0 | optional |  | OMIT_IF_NULL |
+| `user_costly_blunders` | int >= 0 | optional |  | OMIT_IF_NULL |
+| `opp_costly_blunders` | int >= 0 | optional |  | OMIT_IF_NULL |
+| `max_lead` | IntegerField | optional |  | OMIT_IF_NULL |
+| `max_deficit` | IntegerField | optional |  | OMIT_IF_NULL |
+| `san` | JSON | optional |  | OMIT_IF_NULL Moves in SAN, as a list of strings. |
+| `opponent_hash` | text (max 64) | optional |  | OMIT_IF_NULL |
+
 ### Grant (`grant`)
 
 Permission for one simulated recipient to read one data category, for a stated purpose.

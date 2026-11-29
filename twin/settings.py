@@ -137,6 +137,8 @@ WHITENOISE_AUTOREFRESH = DEBUG
 
 # Phone app (M4): one contributor per instance in Nymbus phase 1; every login sees this one.
 TWIN_CONTRIBUTOR = os.environ.get("TWIN_CONTRIBUTOR", "mike")
+# Salt for hashing opponent names in chess imports (040); empty = opponent_hash stays null.
+TWIN_HASH_SALT = os.environ.get("TWIN_HASH_SALT", "")
 LOGIN_URL = "ui:login"
 LOGIN_REDIRECT_URL = "ui:home"
 LOGOUT_REDIRECT_URL = "ui:login"

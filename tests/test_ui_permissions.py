@@ -39,7 +39,7 @@ def test_categories_grouped_by_owner_with_record_counts(client_in):
     owners = re.findall(r'<h2 id="owner-([a-z]+)">', html)
     assert owners == ["core", "probes", "zone", "training"]
     for text in ("Daily metrics (sleep, heart rate, body composition)", "1 current record (daily_snapshot, wearable_day)",
-                 "2 current records (probe_session)", "2 current records (work_block, reset)",
+                 "2 current records (probe_session, chess_game)", "2 current records (work_block, reset)",
                  "3 current records (training_session, training_set)", "No one may read this category."):
         assert text in html, text
 
