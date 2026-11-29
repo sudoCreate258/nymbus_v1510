@@ -56,7 +56,10 @@ jobs:
       - run: pip install -r requirements.txt
       - run: pg_dump --version && pg_restore --version && rclone version
       - run: python manage.py makemigrations --check --dry-run
-      - run: pytest
+      # Browser for tests/test_dtom_page.py (CI only; not in requirements.txt, so the image stays small).
+      - run: pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: pytest -rA
       # The phone app's JavaScript: syntax only (it is not run in a browser here).
       - run: python manage.py render_service_worker --out sw-rendered.js
       - run: node --check ui/static/ui/offline.js && node --check ui/static/ui/twin.js && node --check sw-rendered.js

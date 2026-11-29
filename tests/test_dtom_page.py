@@ -3,7 +3,7 @@
 Every request off this machine is blocked, so the pose models never load. The test checks that the
 page boots without a JavaScript error, says plainly that it could not start, and only ever tries to
 reach the two model hosts (no other third party sees the page). Skipped when Playwright or a
-Chromium is not installed (CI does not install them yet)."""
+Chromium is not installed (CI installs both from requirements-dev.txt)."""
 import functools
 import shutil
 import threading

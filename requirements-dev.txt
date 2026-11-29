@@ -1,0 +1,2 @@
+# CI-only browser test dependency (not in the runtime image)
+playwright==1.65.2
