@@ -14,7 +14,7 @@ This describes what the code does today (after M6, the end of Nymbus phase 1). I
 | Statistics | `twin_metrics/probes.py`, `zone.py`, `training.py` | Plain Python, no Django imports: baselines, rolling z-scores, flags, zone and reset statistics, training volume. |
 | Provenance | `nymbus/provenance.py` | Canonical JSON bytes and CIDv1 (raw, sha2-256). Plain Python, no Django imports. |
 | Phone app | `ui/` | Login, Today, Check in, Trends (server-rendered SVG), Recent, Modules, Permissions, Statement, My data download, read-only `/api/v0/`, offline queue and service worker (M4). |
-| Modules | `modules/*/module.json`, `ui/modules.py` | Probes, zone and training as switchable modules. Each manifest declares the record kinds it reads and writes by data category; the registry derives the data categories and their owners (M5). |
+| Modules | `modules/*/module.json`, `ui/modules.py` | Probes, zone and training as switchable modules. Only these three have manifests today. dtom (camera twin) is a separate app under `apps/dtom` and chess games are `chess_game` probe records, neither with a manifest yet. Each manifest declares the record kinds it reads and writes by data category; the registry derives the data categories and their owners (M5). |
 | Export | `core/services/export.py` | nymbus-jsonl v1: every record, correction and ledger record, self-verifying by CID; import into a fresh database. |
 | Backup | `backup/` | Encrypted off-hours backup through an rclone crypt remote: dump, exports, manifest, verify in a scratch database, retention, restore (M4.5). |
 | Ledger | `ledger/`, `nymbus/ledger.py` | Grants, revocations and hash-chained access events; the only read path for simulated recipients; `verify_ledger`; deposit statement (M5). |
@@ -46,7 +46,7 @@ simulated recipient -> ledger.service.simulated_read
 
 | Nymbus layer (`.kiro/steering/nymbus.md`) | Status in this repo |
 |---|---|
-| 1 Capture | Built: admin forms, phone check-ins, YAML and CSV adapters. Camera pose adapter: planned (M7). |
+| 1 Capture | Built: admin forms, phone check-ins, YAML and CSV adapters. Camera pose adapter built (M7): dtom (`apps/dtom`, in the browser) sends 1-minute `twin_minute` summaries to `/api/twin/minute` (token-guarded, validated in `twin_metrics/dtom.py`); session exports load with `import_twin_capture`; the owner can erase a time window with `erase_dtom`; the dtom page shows the live twin. Also built: Samsung Health import (`WearableDay`) and chess games (`import_chess_games`, `chess_game` probe records). |
 | 2 Storage and compliance | Local PostgreSQL, one instance per person, with client-side encrypted backups (M4.5). Central or shared storage: deferred (Nymbus phase 2). |
 | 3 Integrity | Exact duplicates are caught by CID equality (sha2-256), not SipHash. Media near-duplicates (pHash): deferred (no media yet). |
 | 4 Provenance | Built: one CID per record, contributor on every record, append-only Supersession events. |

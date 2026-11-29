@@ -32,5 +32,6 @@ def test_internal_docs_exist_and_mark_planned_work():
     for name in ("ARCHITECTURE.md", "DATA_MODEL.md", "OPERATIONS.md"):
         assert (ROOT / "docs" / name).is_file(), name
     arch = (ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
-    assert "planned (M7)" in arch and "planned (M6)" not in arch  # not-yet-built work stays marked
+    assert "planned (M7)" not in arch and "planned (M6)" not in arch  # built work is not marked planned
+    assert "Camera pose adapter built (M7)" in arch and "import_twin_capture" in arch and "chess" in arch
     assert "after M6" in arch and "Simulated (M5)" in arch and "LAN HTTPS (M6)" in arch  # built is built
