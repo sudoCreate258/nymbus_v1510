@@ -74,7 +74,7 @@ def test_page_boots_offline_without_errors_and_contacts_only_model_hosts(page_ur
 
 def test_calibration_export_import_roundtrip_and_bad_file_rejected(page_url, tmp_path):
     import json
-    twin = {"v": 3, "savedAt": 1700000000000, "set": {"massKg": "77.7", "aTurn": "90", "zC": "1", "zD": "2"},
+    twin = {"v": 3, "savedAt": 1700000000000, "set": {"massKg": "77.7", "cTurn": "90", "zC": "1", "zD": "2"},
             "scan": {"done": True, "len": {"femur": [0.41]}}}
     yaw = {"C": 12.5, "D": -3}
     with sync_api.sync_playwright() as p:
