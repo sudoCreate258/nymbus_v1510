@@ -70,3 +70,52 @@ def test_page_boots_offline_without_errors_and_contacts_only_model_hosts(page_ur
             assert page.locator("button").count() > 10  # the controls rendered
         finally:
             browser.close()
+
+
+def test_calibration_export_import_roundtrip_and_bad_file_rejected(page_url, tmp_path):
+    import json
+    twin = {"v": 3, "savedAt": 1700000000000, "set": {"massKg": "77.7", "aTurn": "90", "zC": "1", "zD": "2"},
+            "scan": {"done": True, "len": {"femur": [0.41]}}}
+    yaw = {"C": 12.5, "D": -3}
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            ctx = browser.new_context(accept_downloads=True)
+            page = ctx.new_page()
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(page_url) else r.abort())
+            page.goto(page_url + "/index.html")
+            page.evaluate("([t,y])=>{window.__noSave=true;localStorage.setItem('nymbus.twin.v1',JSON.stringify(t));"
+                          "localStorage.setItem('nymbus.yawoff',JSON.stringify(y));"
+                          "localStorage.setItem('nymbus.token','SYNTH');}", [twin, yaw])
+            with page.expect_download() as d:
+                page.click("#calExport")
+            out = tmp_path / "cal.json"
+            d.value.save_as(out)
+            assert d.value.suggested_filename.startswith("dtom-calibration-")
+            data = json.loads(out.read_text())
+            assert data["format"] == "dtom-calibration" and data["version"] == 1
+            assert "nymbus.token" not in data["keys"]
+            page.evaluate("localStorage.clear()")
+            page.set_input_files("#calFile", str(out))
+            page.wait_for_function("document.getElementById('calInfo').textContent.startsWith('Import preview')")
+            info = page.inner_text("#calInfo")
+            assert "scan from 2023-11-14" in info and "cameras C, D" in info and "mass set" in info
+            assert page.evaluate("localStorage.getItem('nymbus.twin.v1')") is None  # not applied before confirm
+            page.evaluate("window.__noSave=true")
+            page.click("#calApply")
+            page.wait_for_load_state("load")
+            page.wait_for_timeout(1200)
+            got = page.evaluate("[localStorage.getItem('nymbus.twin.v1'),localStorage.getItem('nymbus.yawoff')]")
+            assert json.loads(got[0])["set"]["massKg"] == "77.7" and json.loads(got[1]) == yaw
+            # bad files change nothing
+            before = page.evaluate("localStorage.getItem('nymbus.yawoff')")
+            for name, body in {"a.json": "not json", "b.json": json.dumps({"format": "dtom-calibration", "version": 2, "keys": {}}),
+                               "c.json": json.dumps({"format": "dtom-calibration", "version": 1, "keys": {"nymbus.yawoff": "x"}})}.items():
+                f = tmp_path / name
+                f.write_text(body)
+                page.set_input_files("#calFile", str(f))
+                page.wait_for_function("document.getElementById('calInfo').textContent.startsWith('Import rejected')")
+                assert page.is_hidden("#calApply")
+            assert page.evaluate("localStorage.getItem('nymbus.yawoff')") == before
+        finally:
+            browser.close()
