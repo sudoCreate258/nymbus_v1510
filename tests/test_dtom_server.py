@@ -127,3 +127,32 @@ def test_source_and_certificates_are_never_served(srv, path):
 def test_phone_page_is_served(srv):
     with urllib.request.urlopen(srv.start() + "/phone", timeout=5) as r:
         assert r.status == 200 and b"<html" in r.read().lower()
+
+
+def info(base):
+    return call(base + "/api/info")[1]["phones"][0]
+
+
+def test_heartbeat_marks_connected_without_storing_joints(srv):
+    base = srv.start()
+    code = {"code": srv.CODE}
+    call(base + "/api/pair", code)
+    assert info(base)["state"] == "waiting"
+    assert call(base + "/api/landmarks", {**code, "hb": True, "rtt_ms": 42})[0] == 200
+    p = info(base)
+    assert p["state"] == "connected" and p["rtt_ms"] == 42 and p["age"] is None
+    assert all(v["last"] is None for v in srv.PHONES.values())  # no fake joints
+    assert call(base + "/api/landmarks", {**code, "hb": True, **pose()})[0] == 200  # joints win over the flag
+    assert call(base + "/api/landmarks", {**code, **pose(), "rtt_ms": 30})[0] == 200
+    assert info(base)["state"] == "streaming"
+    srv.PHONES[next(iter(srv.PHONES))]["last"]["t"] -= 3  # joints stale, heartbeat-fresh
+    assert info(base)["state"] == "connected"
+    for p in srv.PHONES.values():
+        p["seen"] -= 10
+    assert info(base)["state"] == "waiting"
+
+
+def test_heartbeat_requires_pairing_and_code(srv):
+    base = srv.start()
+    assert call(base + "/api/landmarks", {"code": srv.CODE, "hb": True})[0] == 409
+    assert call(base + "/api/landmarks", {"code": "000000", "hb": True})[0] == 403

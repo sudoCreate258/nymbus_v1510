@@ -67,6 +67,16 @@ def ensure_cert(ip):
                  + detail.decode(errors="replace")[-400:])
 
 
+def phone_state(p, now):
+    """streaming = joints in the last 2 s; connected = heard from the phone (joints or heartbeat) in the last 5 s,
+    no person in view; waiting = paired, nothing recent."""
+    if p["last"] and now - p["last"]["t"] < 2:
+        return "streaming"
+    if p.get("seen") and now - p["seen"] < 5:
+        return "connected"
+    return "waiting"
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(HERE), **kw)
@@ -109,7 +119,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_error(403)
             now = time.time()
             with LOCK:
-                phones = [{"cam": p["cam"], "ip": ip, "age": round(now - p["last"]["t"], 1) if p["last"] else None}
+                phones = [{"cam": p["cam"], "ip": ip, "age": round(now - p["last"]["t"], 1) if p["last"] else None,
+                           "state": phone_state(p, now), "rtt_ms": p.get("rtt_ms")}
                           for ip, p in sorted(PHONES.items(), key=lambda kv: kv[1]["cam"])]
             return self.json(200, {"code": CODE, "phone_url": f"https://{IP}:8443/phone",
                                    "paired": bool(phones), "phones": phones})
@@ -154,6 +165,12 @@ class Handler(SimpleHTTPRequestHandler):
             if ip not in PHONES:
                 return self.json(409, {"ok": False, "error": "pair this phone first"})
             world, img = data.get("world"), data.get("img")
+            rtt_ms = data.get("rtt_ms") if isinstance(data.get("rtt_ms"), (int, float)) else None
+            if data.get("hb") is True and not world and not img:
+                with LOCK:  # heartbeat: the phone is alive but sees no person; never stores joints
+                    PHONES[ip]["seen"] = time.time()
+                    PHONES[ip]["rtt_ms"] = rtt_ms
+                return self.json(200, {"ok": True, "t": time.time() * 1000})
             if not (isinstance(world, list) and isinstance(img, list) and len(world) == 33 and len(img) == 33):
                 return self.json(400, {"ok": False})
             try:
@@ -163,6 +180,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.json(400, {"ok": False})
             with LOCK:
                 num = lambda k: data.get(k) if isinstance(data.get(k), (int, float)) else None
+                PHONES[ip]["seen"] = time.time()
+                PHONES[ip]["rtt_ms"] = rtt_ms
                 PHONES[ip]["last"] = {"t": time.time(), "world": world, "img": img,
                                       "facing": str(data.get("facing", ""))[:12],
                                       # timing for the network study: capture time (device clock), device->PC clock offset,
