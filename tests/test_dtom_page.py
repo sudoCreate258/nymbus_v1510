@@ -379,3 +379,22 @@ def test_localhost_keeps_nymbus_controls_and_no_banner(page_url):
             assert v == {"#demoBanner": False, "#sendNymbus": True, "#nymbusToken": True, "#phoneBox": True}
         finally:
             browser.close()
+
+
+def test_marked_monitors_persist_show_and_clear(page_url):
+    """Several screens: a monitor marked earlier is loaded, listed with its angle, and Forget clears it."""
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            page.goto(page_url + "/index.html")
+            page.evaluate("""localStorage.setItem('nymbus.screens', JSON.stringify([{name:'monitor 2', gp:5, gy:-30}]))""")
+            page.reload()
+            page.wait_for_timeout(1500)
+            info = page.inner_text("#screensInfo")
+            assert "monitor 2" in info and "eye level" in info
+            page.click("#clearScreens")
+            assert page.inner_text("#screensInfo") == "laptop only"
+            assert page.evaluate("localStorage.getItem('nymbus.screens')") is None
+        finally:
+            browser.close()

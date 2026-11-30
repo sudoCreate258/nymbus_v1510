@@ -105,6 +105,7 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
       <label class="muted"><input type="checkbox" id="propFood"> food</label></div>
     <div class="row"><b id="twinState" class="muted">dtom: learning…</b></div>
     <div class="row"><label class="muted"><input type="checkbox" id="faceTrack" checked> face tracking (laptop camera)</label> <button id="seatUpright" title="sit tall, back against the chair, 3 s: tells dtom which way is up for each camera while seated">Set upright (sit tall, 3 s)</button> <button id="resetAlign" title="after you move a camera: forget how the cameras were turned to each other and learn it again">Reset camera alignment</button> <button id="faceLevel" title="sit tall, look straight ahead at the wall (not the screen), then press">Set level (look straight ahead)</button> <label class="muted">face camera <select id="faceCam"><option value="auto">auto (laptop)</option><option value="A">A</option><option value="B">B</option></select></label> <b id="faceState" class="muted">Face: starting…</b></div>
+    <div class="row"><span class="muted">Screens</span> <button id="markScreen" title="look at the middle of another monitor (not the laptop) for 2 s, then it counts as a screen you use">Mark a monitor (look at its middle, 2 s)</button> <button id="clearScreens" title="forget the marked monitors, e.g. after moving the laptop or raising the desk">Forget monitors</button> <span id="screensInfo" class="muted">laptop only</span></div>
     <div class="row"><label class="muted"><input type="checkbox" id="speakOn" checked> dtom speaks: says where it hurts and the fix (first person)</label> <button id="speakTest">Test voice</button> <b id="driveSum" class="muted"></b></div>
     <div class="row" id="sendRow"><label class="muted"><input type="checkbox" id="sendNymbus"> send a 1-minute summary to Nymbus (this computer only, no images)</label>
       <input id="nymbusToken" type="password" placeholder="paste ingest token once" autocomplete="off" style="width:15em">
@@ -268,7 +269,10 @@ async function makeLandmarker(){
 // ---- face: real head direction, eye gaze, where the laptop screen is, and mannerisms (camera B = the laptop camera) ----
 let faceLM=null;
 const FACE={level:0,eyeBase:.15,t:0,dir:null,gaze:null,cam:null,camKey:null,pitch:0,yaw:0,roll:0,look:'–',blinks:[],closed:false,yawns:0,jawT:0,yawnOn:false,
-  brow:0,squint:0,handOnFace:0,share:{screen:0,down:0,away:0},log:[],minStart:Date.now(),last:0};
+  brow:0,squint:0,handOnFace:0,share:{screen:0,down:0,away:0},scr:{},screen:null,log:[],minStart:Date.now(),last:0};
+// monitors besides the laptop: where your eyes point (face-camera pitch/yaw, degrees) when you look at each one's middle
+let SCREENS=[];try{SCREENS=JSON.parse(localStorage.getItem('nymbus.screens')||'[]')||[];}catch(e){SCREENS=[];}
+function showScreens(){const el=$('screensInfo');if(el)el.textContent=SCREENS.length?'laptop + '+SCREENS.map(m=>`${m.name} (${Math.abs(Math.round(m.gp-(FACE.level||0)))}° ${m.gp-(FACE.level||0)>=0?'below':'above'} eye level)`).join(', '):'laptop only';}
 const faceCamKey=()=>{const v=$('faceCam')?.value;if(v==='A'&&!CAMS[0].off)return 'A';if(v==='B'&&!CAMS[1].off)return 'B';return CAMS[1].off?'A':'B';};
 async function makeFace(){
   try{const fs=await vision.FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`);
@@ -300,7 +304,13 @@ function trackFace(c,now){
   const dp=FACE.pitch+ev-cp,dy=FACE.yaw+eh-cy;
   const angTo=(v)=>{const l=Math.hypot(v.x,v.y,v.z)||1,g=FACE.gaze;return deg(Math.acos(Math.max(-1,Math.min(1,(g.x*v.x+g.y*v.y+g.z*v.z)/l))));};
   const toScreen={x:tc.x,y:tc.y+.11,z:tc.z};   // screen centre ~11 cm below its camera, along the camera's own "down"
-  FACE.look=(c.key==='B'&&(angTo(tc)<18||angTo(toScreen)<22))?'screen':(FACE.pitch+ev-FACE.level>35?'down':'away');
+  // several monitors: the laptop screen is measured; other monitors are marked once by looking at their middle (SCREENS)
+  const lapOff=c.key==='B'?Math.min(angTo(tc),angTo(toScreen)):99;
+  let best=null,bestOff=99;for(const m of SCREENS){const o=Math.hypot(FACE.pitch+ev-m.gp,FACE.yaw+eh-m.gy);if(o<bestOff){bestOff=o;best=m;}}
+  const onLap=lapOff<20,onMon=best&&bestOff<15;
+  if(onMon&&(!onLap||bestOff<lapOff)){FACE.look='screen';FACE.screen=best.name;}
+  else if(onLap){FACE.look='screen';FACE.screen='laptop';}
+  else{FACE.look=FACE.pitch+ev-FACE.level>35?'down':'away';FACE.screen=null;}
   FACE.gp=FACE.pitch+ev;FACE.gy=FACE.yaw+eh;if(actv()==='driving')driveFace(Date.now());
   // mannerisms
   const t=Date.now(),eb=avg('eyeBlinkLeft','eyeBlinkRight');if(eb<FACE.eyeBase+.15)FACE.eyeBase=FACE.eyeBase*.98+eb*.02;
@@ -311,11 +321,12 @@ function trackFace(c,now){
   FACE.brow=FACE.brow*.95+avg('browDownLeft','browDownRight')*.05;FACE.squint=FACE.squint*.95+avg('eyeSquintLeft','eyeSquintRight')*.05;
   const lm=c.res?.landmarks?.length?c.res.landmarks.reduce((a,b)=>bodySize(b)>bodySize(a)?b:a):null;
   if(lm){const n=lm[0],near=[15,16,19,20].some(i=>(lm[i].visibility??0)>.5&&Math.hypot(lm[i].x-n.x,lm[i].y-n.y)<.12);FACE.handOnFace=near?Math.min(1,FACE.handOnFace+.1):Math.max(0,FACE.handOnFace-.05);}
-  const dt=FACE.last?Math.min(.5,(now-FACE.last)/1000):0;FACE.last=now;FACE.share[FACE.look==='screen'?'screen':FACE.look==='down'?'down':'away']+=dt;
+  const dt=FACE.last?Math.min(.5,(now-FACE.last)/1000):0;FACE.last=now;FACE.share[FACE.look==='screen'?'screen':FACE.look==='down'?'down':'away']+=dt;if(FACE.screen)FACE.scr[FACE.screen]=(FACE.scr[FACE.screen]||0)+dt;
   if(t-FACE.minStart>60000){const tot=Object.values(FACE.share).reduce((a,b)=>a+b,0)||1;
     FACE.log.push({t:new Date().toISOString(),blinks_per_min:FACE.blinks.length,yawns:FACE.yawns,brow_tension:+FACE.brow.toFixed(2),squint:+FACE.squint.toFixed(2),
-      looking:Object.fromEntries(Object.entries(FACE.share).map(([k,v])=>[k,Math.round(100*v/tot)])),head_pitch:Math.round(FACE.pitch),head_roll:Math.round(FACE.roll)});
-    FACE.share={screen:0,down:0,away:0};FACE.minStart=t;}
+      looking:Object.fromEntries(Object.entries(FACE.share).map(([k,v])=>[k,Math.round(100*v/tot)])),head_pitch:Math.round(FACE.pitch),head_roll:Math.round(FACE.roll),
+      screens:Object.fromEntries(Object.entries(FACE.scr).map(([k,v])=>[k,Math.round(100*v/tot)]))});
+    FACE.share={screen:0,down:0,away:0};FACE.scr={};FACE.minStart=t;}
   FACE.t=performance.now();
 }
 function faceNotes(){
@@ -574,7 +585,7 @@ setInterval(()=>{try{if(!FS.on)return;const fresh=strain.last&&performance.now()
   fsFeed(performance.now(),romValues(),{trunk:fresh?strain.metric?.back:null});$('fsInfo').textContent=`Held ranges: ${Object.keys(FS.held).length} joints`;if(performance.now()-FS.t0>0&&Math.floor(performance.now()/1000)%2===0)fsRender();}catch(e){}},50);
 
 // ---- calibration export / import (no token, no minutes, no queue)
-const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff','nymbus.view.v1',ROM_KEY];
+const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff','nymbus.view.v1','nymbus.screens',ROM_KEY];
 $('calExport').onclick=()=>{const o={format:'dtom-calibration',version:1,exported_at:new Date().toISOString(),keys:{}};
   for(const k of CAL_KEYS){try{const v=localStorage.getItem(k);if(v!=null)o.keys[k]=JSON.parse(v);}catch(e){}}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download=`dtom-calibration-${o.exported_at.slice(0,10)}.json`;a.click();
@@ -690,6 +701,15 @@ setInterval(()=>{const want=$('activity').value==='driving';
   if(on){const el=$('driveClock');el.textContent=`dtom is logging quietly · ${Math.floor((Date.now()-DRIVE.t0)/60000)} min`+(performance.now()-FACE.t<1500?'':' · face not visible');
     if(live('phone')&&seenObj.phone.hand){DRIVE.tot.phone+=1;if(DRIVE.m)DRIVE.m.phone_in_hand_s+=1;}}},1000);
 $('drivePark').onclick=()=>{$('activity').value='auto';DRIVE.phase='';setDrive(false);saveState();};
+$('markScreen').onclick=()=>{const btn=$('markScreen'),buf=[],t0=performance.now();btn.disabled=true;btn.textContent='keep looking at its middle…';
+  const iv=setInterval(()=>{if(performance.now()-FACE.t<300&&FACE.gp!=null)buf.push([FACE.gp,FACE.gy]);
+    if(performance.now()-t0<2000)return;clearInterval(iv);btn.disabled=false;
+    if(buf.length<8){btn.textContent='face not visible — try again';setTimeout(()=>btn.textContent='Mark a monitor (look at its middle, 2 s)',3000);return;}
+    const med=a=>{const s=a.slice().sort((x,y)=>x-y);return s[s.length>>1];};
+    SCREENS.push({name:'monitor '+(SCREENS.length+2),gp:med(buf.map(b=>b[0])),gy:med(buf.map(b=>b[1])),at:new Date().toISOString()});
+    try{localStorage.setItem('nymbus.screens',JSON.stringify(SCREENS));}catch(e){}showScreens();btn.textContent='Mark a monitor (look at its middle, 2 s)';},100);};
+$('clearScreens').onclick=()=>{SCREENS=[];try{localStorage.removeItem('nymbus.screens');}catch(e){}showScreens();};
+setTimeout(showScreens,0);
 $('resetAlign').onclick=()=>{for(const k of Object.keys(yawOff))delete yawOff[k];try{localStorage.removeItem('nymbus.yawoff');}catch(e){}$('resetAlign').textContent='Alignment reset ✓ — sit still 30 s';setTimeout(()=>$('resetAlign').textContent='Reset camera alignment',4000);};
 $('seatUpright').onclick=()=>{SEATCAP.until=performance.now()+3000;SEATCAP.acc={};SEATCAP.ctx='seat';$('seatUpright').textContent='Hold still, sitting tall…';setTimeout(seatFinish,3200);};
 $('driveUpright').onclick=()=>{SEATCAP.until=performance.now()+3000;SEATCAP.acc={};SEATCAP.ctx='car';$('driveUpright').textContent='Hold still, sitting tall…';setTimeout(seatFinish,3200);};
@@ -1502,13 +1522,17 @@ function drawProps(M,w,h){
       poly([S(-.17,0,0),S(.17,0,0),S(.17,.22,.05),S(-.17,.22,.05)],'rgba(180,200,220,.9)','rgba(108,196,255,.28)');
       poly([S(-.17,.22,.05),S(.17,.22,.05),S(.17,.22,.27),S(-.17,.22,.27)],'rgba(180,200,220,.8)','rgba(50,60,70,.6)');
       const sc=S(0,.11,.025);
-      if(FACE.look==='screen'||typing){using.push('laptop');gaze(eye,sc,'screen',20);}else out.push(['laptop (not looking at it)','rgba(238,243,238,.55)']);}
+      if(FACE.screen==='laptop'||(typing&&!FACE.screen)){using.push('laptop');gaze(eye,sc,'laptop screen',20);}else out.push(['laptop (not looking at it)','rgba(238,243,238,.55)']);}
     else if(typing&&($('propDesk').checked||live('laptop'))){    // no face lock: laptop sits under your hands, screen just beyond them
       using.push('laptop');const y=deskY-.01,hc=m3(wr.L,wr.R),b0=ahead(hc)-.05,b1=b0+.24,sx=(hc.x-hip.x)*side.x+(hc.z-hip.z)*side.z;
       poly([at(hip,b0,sx-.17,y),at(hip,b1,sx-.17,y),at(hip,b1,sx+.17,y),at(hip,b0,sx+.17,y)],'rgba(180,200,220,.8)','rgba(50,60,70,.6)');
       poly([at(hip,b1,sx-.17,y),at(hip,b1+.05,sx-.17,y-.22),at(hip,b1+.05,sx+.17,y-.22),at(hip,b1,sx+.17,y)],'rgba(180,200,220,.9)','rgba(108,196,255,.28)');
       gaze(eye,at(hip,b1+.025,sx,y-.11),'screen',20);}
   }
+  const mon=faceLive&&FACE.screen&&FACE.screen!=='laptop'?SCREENS.find(m=>m.name===FACE.screen):null;
+  if(mon){const gp=rad(mon.gp),gy=rad(mon.gy),d=.7;   // its middle, ~70 cm along where your eyes pointed when you marked it
+    const tgt={x:eye.x+d*Math.cos(gp)*Math.sin(gy),y:eye.y+d*Math.sin(gp),z:eye.z-d*Math.cos(gp)*Math.cos(gy)};
+    using.push(mon.name);gaze(eye,tgt,mon.name,20);}
   const handOf=k=>live(k)&&seenObj[k].hand?seenObj[k].hand:higher;
   // phone: the camera sees one, or a hand is raised in front of you and your face points at it
   const raised=k=>!(FACE.handOnFace>.5&&d3(wr[k],M[0])<.22)&&wr[k].y<elb[k].y-.03&&ahead(wr[k])>.1&&(lookingAt(wr[k])<45||d3(wr[k],eye)<.45);
