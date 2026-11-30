@@ -878,9 +878,24 @@ function luma(c){
 }
 let frame=0,primaryScore={A:0,B:0,C:0};
 const PHONES={};   // phone cameras C, D, E ... (each paired phone streams joints only)
+const TILES={};   // phone camera tiles next to the webcam previews: a stick figure from the received 2D joints (no video exists)
+function phoneTiles(list){const box=document.querySelector('.cams');if(!box)return;
+  for(const p of list){let T=TILES[p.cam];
+    if(!T){const el=document.createElement('div');el.className='cam phonetile';el.dataset.cam=p.cam;
+      el.innerHTML='<canvas class="stick" style="width:100%;height:100%;background:#0b110d"></canvas><span class="tag">Camera '+p.cam+' · phone (joints only)</span><span class="tag pstat" style="top:auto;bottom:6px"></span>';
+      box.appendChild(el);T=TILES[p.cam]={el,cv:el.querySelector('canvas'),st:el.querySelector('.pstat'),state:'waiting'};}
+    T.state=p.state||(p.age!=null&&p.age<2?'streaming':'waiting');
+    T.st.textContent=(T.state==='streaming'?'streaming':T.state==='connected'?'connected, no person':'waiting')+(p.rtt_ms!=null?' · '+p.rtt_ms+' ms':'');}}
+function drawTiles(){for(const [k,T] of Object.entries(TILES)){const cv=T.cv,w=cv.clientWidth||320,h=cv.clientHeight||240;if(cv.width!==w)cv.width=w;if(cv.height!==h)cv.height=h;
+  const g=cv.getContext('2d');g.clearRect(0,0,w,h);const d=PHONES[k]?.d;if(T.state!=='streaming'||!d)continue;
+  const P=q=>[q.x*w,q.y*h],ok=q=>(q.visibility??1)>=.5;g.strokeStyle='#7ed957';g.lineWidth=3;g.fillStyle='#eef3ee';
+  for(const [i,j] of BONES){const a=d.img[i],b=d.img[j];if(!a||!b||!ok(a)||!ok(b))continue;g.beginPath();g.moveTo(...P(a));g.lineTo(...P(b));g.stroke();}
+  for(const q of d.img.slice(11)){if(!ok(q))continue;g.beginPath();g.arc(...P(q),3,0,7);g.fill();}}}
+setInterval(drawTiles,100);
 const phoneCam=k=>PHONES[k]||(PHONES[k]={c:{key:k,tag:{classList:{toggle(){}}}},d:null});
 async function phoneInfo(){try{const r=await fetch('/api/info',{cache:'no-store'});if(!r.ok)return;const j=await r.json();
-  const list=(j.phones||[]).map(p=>`${p.cam}: ${p.age!=null&&p.age<2?'<span class="ok">streaming</span>'+netText(p.cam):'paired, waiting'}`).join(' · ');
+  const list=(j.phones||[]).map(p=>`${p.cam}: ${p.state==='streaming'||(!p.state&&p.age!=null&&p.age<2)?'<span class="ok">streaming</span>'+netText(p.cam):p.state==='connected'?'connected, no person':'paired, waiting'}`).join(' · ');
+  phoneTiles(j.phones||[]);
   $('phoneBox').innerHTML=`Phone cameras: on each phone open <b>${j.phone_url}</b> · code <b>${j.code}</b> · ${list||'none paired yet'} <span class="muted">(each phone becomes the next camera: C, D, E …)</span>`;}catch(e){}}
 setInterval(phoneInfo,2000);phoneInfo();
 try{const es=new EventSource('/api/stream');es.onmessage=e=>{const d=JSON.parse(e.data);

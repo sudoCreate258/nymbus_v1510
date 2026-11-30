@@ -163,3 +163,79 @@ def test_free_stretch_compensation_note_when_trunk_leans_over_10(page_url):
     r = _fs_run(page_url, f"({FS_STREAM})([[1.5,{{hamL:70}},{{trunk:14}}],[1.5,{{hamR:70}},{{trunk:6}}]])")
     notes = r["s"]["compensation"]
     assert notes == [{"joint": "hamL", "segment": "trunk", "max_deg": 14}]
+
+
+def _phone_page(p, page_url, info, stream):
+    import json
+    browser = launch(p)
+    page = browser.new_page(viewport={"width": 1000, "height": 900})
+    page.on("pageerror", lambda e: pytest.fail(str(e)))
+
+    def route(r):
+        url = r.request.url
+        if url.endswith("/api/info"):
+            return r.fulfill(json={"code": "000000", "phone_url": "https://x/phone", "phones": info})
+        if url.endswith("/api/stream"):
+            return r.fulfill(body=f"data: {json.dumps({'phones': stream})}\n\n", content_type="text/event-stream")
+        return r.continue_() if url.startswith(page_url) else r.abort()
+
+    page.route("**/*", route)
+    page.goto(page_url + "/index.html")
+    return browser, page
+
+
+def test_pc_page_phone_tile_draws_stick_figure_and_heartbeat_state(page_url):
+    img = [[0.5, 0.5, 0.0, 0.0]] * 33
+    img = [list(q) for q in img]
+    for i, (x, y) in {11: (0.4, 0.3), 12: (0.6, 0.3), 23: (0.42, 0.6), 24: (0.58, 0.6)}.items():
+        img[i] = [x, y, 0.0, 0.99]
+    info = [{"cam": "C", "age": 0.1, "state": "streaming", "rtt_ms": 12},
+            {"cam": "D", "age": None, "state": "connected", "rtt_ms": 7}]
+    stream = {"C": {"world": [[0, 0, 0]] * 33, "img": img, "t": 1}}
+    with sync_api.sync_playwright() as p:
+        browser, page = _phone_page(p, page_url, info, stream)
+        try:
+            page.wait_for_selector('.phonetile[data-cam="C"]')
+            tile_c, tile_d = page.locator('.phonetile[data-cam="C"]'), page.locator('.phonetile[data-cam="D"]')
+            assert "Camera C · phone (joints only)" in tile_c.inner_text()
+            assert "streaming" in tile_c.inner_text() and "12 ms" in tile_c.inner_text()
+            assert "connected, no person" in tile_d.inner_text() and "7 ms" in tile_d.inner_text()
+            assert tile_c.bounding_box()["width"] == tile_d.bounding_box()["width"]
+            page.wait_for_function(
+                "(()=>{const c=document.querySelector('.phonetile[data-cam=C] canvas');"
+                "return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4==3&&v>0)})()", timeout=5000)
+            blank = page.evaluate(  # the heartbeat-only tile stays empty: no joints are invented
+                "(()=>{const c=document.querySelector('.phonetile[data-cam=D] canvas');"
+                "return !c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4==3&&v>0)})()")
+            assert blank
+        finally:
+            browser.close()
+
+
+def test_phone_page_hint_and_camera_fallback_order(page_url):
+    """Back camera: exact facingMode fails (as on some tablets), then the preference, then plain video."""
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            page.add_init_script("""window.__calls=[];const g=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+              navigator.mediaDevices.getUserMedia=async c=>{window.__calls.push(c.video);
+              if(c.video.facingMode&&c.video.facingMode.exact)throw new Error('OverconstrainedError');return g({video:true})};""")
+
+            def route(r):
+                if r.request.url.endswith("/api/pair"):
+                    return r.fulfill(json={"ok": True, "cam": "C"})
+                return r.continue_() if r.request.url.startswith(page_url) else r.abort()
+
+            page.route("**/*", route)
+            page.goto(page_url + "/phone.html")
+            assert "Side view: 90 degrees to your side, chest height, 1.5-2 m, upright." in page.inner_text("#hint")
+            page.fill("#code", "123456")
+            page.click("#go")
+            page.wait_for_function("window.__calls.length>=2")
+            calls = page.evaluate("window.__calls")
+            assert calls[0]["facingMode"] == {"exact": "environment"}
+            assert calls[1]["facingMode"] == "environment"
+            page.wait_for_function("document.querySelectorAll('#facing option').length>=1")
+        finally:
+            browser.close()

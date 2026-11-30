@@ -116,7 +116,7 @@ def test_pairing_info_on_the_pc_port(srv):
     status, body = call(base + "/api/info")
     assert status == 200 and body["code"] == srv.CODE and body["paired"] is True
     assert body["phone_url"] == "https://192.0.2.10:8443/phone"
-    assert body["phones"] == [{"cam": "D", "ip": "10.0.0.9", "age": None}]
+    assert body["phones"] == [{"cam": "D", "ip": "10.0.0.9", "age": None, "state": "waiting", "rtt_ms": None}]
 
 
 @pytest.mark.parametrize("path", ["/server.py", "/certs/", "/certs/phone.key", "/certs/phone.crt"])
@@ -127,3 +127,35 @@ def test_source_and_certificates_are_never_served(srv, path):
 def test_phone_page_is_served(srv):
     with urllib.request.urlopen(srv.start() + "/phone", timeout=5) as r:
         assert r.status == 200 and b"<html" in r.read().lower()
+
+
+def info(base):
+    return call(base + "/api/info")[1]["phones"][0]
+
+
+def test_heartbeat_marks_connected_without_storing_joints(srv):
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", 8765)) == 0:
+            pytest.skip("port 8765 is in use (a dtom server is running)")
+    base = srv.start(8765)  # /api/info answers only on the PC port
+    code = {"code": srv.CODE}
+    call(base + "/api/pair", code)
+    assert info(base)["state"] == "waiting"
+    assert call(base + "/api/landmarks", {**code, "hb": True, "rtt_ms": 42})[0] == 200
+    p = info(base)
+    assert p["state"] == "connected" and p["rtt_ms"] == 42 and p["age"] is None
+    assert all(v["last"] is None for v in srv.PHONES.values())  # no fake joints
+    assert call(base + "/api/landmarks", {**code, "hb": True, **pose()})[0] == 200  # joints win over the flag
+    assert call(base + "/api/landmarks", {**code, **pose(), "rtt_ms": 30})[0] == 200
+    assert info(base)["state"] == "streaming"
+    srv.PHONES[next(iter(srv.PHONES))]["last"]["t"] -= 3  # joints stale, heartbeat-fresh
+    assert info(base)["state"] == "connected"
+    for p in srv.PHONES.values():
+        p["seen"] -= 10
+    assert info(base)["state"] == "waiting"
+
+
+def test_heartbeat_requires_pairing_and_code(srv):
+    base = srv.start()
+    assert call(base + "/api/landmarks", {"code": srv.CODE, "hb": True})[0] == 409
+    assert call(base + "/api/landmarks", {"code": "000000", "hb": True})[0] == 403
