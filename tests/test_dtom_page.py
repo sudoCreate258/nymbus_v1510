@@ -239,3 +239,109 @@ def test_phone_page_hint_and_camera_fallback_order(page_url):
             page.wait_for_function("document.querySelectorAll('#facing option').length>=1")
         finally:
             browser.close()
+
+
+def _view_page(p, page_url, size=(1280, 900)):
+    browser = launch(p)
+    page = browser.new_page(viewport={"width": size[0], "height": size[1]})
+    page.on("pageerror", lambda e: pytest.fail(str(e)))
+    page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(page_url) else r.abort())
+    page.goto(page_url + "/index.html")
+    return browser, page
+
+
+def _drag(page, dx, dy):
+    b = page.locator("#twin").bounding_box()
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx / 2, y + dy / 2)
+    page.mouse.move(x + dx, y + dy)
+    page.mouse.up()
+
+
+PROJ = "JSON.stringify(__view.project({x:.3,y:.2,z:.1},960,720))"
+
+
+def test_twin_view_drag_wheel_reset_persist_and_export(page_url, tmp_path):
+    import json
+    with sync_api.sync_playwright() as p:
+        browser, page = _view_page(p, page_url)
+        try:
+            page.evaluate("window.__noSave=true")
+            before = page.evaluate(PROJ)
+            _drag(page, 100, 40)
+            stored = json.loads(page.evaluate("localStorage.getItem('nymbus.view.v1')"))
+            assert abs(stored["yaw"] - (0.6 + 100 / 200)) < 0.05 and abs(stored["pitch"] - (0.2 + 40 / 200)) < 0.05
+            assert page.evaluate(PROJ) != before
+            _drag(page, 0, 4000)   # tilt clamps to 60 degrees
+            assert abs(json.loads(page.evaluate("localStorage.getItem('nymbus.view.v1')"))["pitch"] - 1.0472) < 0.01
+            _drag(page, 0, -8000)  # and -10 degrees
+            assert abs(json.loads(page.evaluate("localStorage.getItem('nymbus.view.v1')"))["pitch"] + 0.1745) < 0.01
+            page.locator("#twin").hover()
+            page.mouse.wheel(0, -100000)
+            assert page.evaluate("__view.state().zoom") == 2.5
+            page.mouse.wheel(0, 100000)
+            assert page.evaluate("__view.state().zoom") == 0.6
+            page.mouse.wheel(0, -500)
+            assert json.loads(page.evaluate("localStorage.getItem('nymbus.view.v1')"))["zoom"] > 0.6
+            with page.expect_download() as d:
+                page.click("#calExport")
+            out = tmp_path / "cal.json"
+            d.value.save_as(out)
+            assert "nymbus.view.v1" in json.loads(out.read_text())["keys"]
+            page.reload()   # persisted view is restored
+            assert abs(page.evaluate("__view.state().pitch") + 0.1745) < 0.01
+            page.click("#resetView")
+            assert page.evaluate("(()=>{const s=__view.state();return [s.yaw,s.pitch,s.zoom]})()") == [0.6, 0.2, 1]
+            assert page.evaluate(PROJ) == before
+        finally:
+            browser.close()
+
+
+def test_twin_pinch_zoom_clamps(page_url):
+    with sync_api.sync_playwright() as p:
+        browser, page = _view_page(p, page_url)
+        try:
+            page.evaluate("""()=>{const t=document.getElementById('twin');
+              const ev=(type,id,x)=>t.dispatchEvent(new PointerEvent(type,{pointerId:id,pointerType:'touch',clientX:x,clientY:100,bubbles:true}));
+              t.setPointerCapture=()=>{};ev('pointerdown',1,100);ev('pointerdown',2,200);ev('pointermove',2,2000);ev('pointerup',2,2000);ev('pointerup',1,100);
+              window.__z1=__view.state().zoom;ev('pointerdown',1,100);ev('pointerdown',2,1000);ev('pointermove',2,101);ev('pointerup',2,101);ev('pointerup',1,100);}""")
+            assert page.evaluate("window.__z1") == 2.5
+            assert page.evaluate("__view.state().zoom") == 0.6
+        finally:
+            browser.close()
+
+
+def test_twin_draw_frame_time(page_url):
+    import os
+    limit = 8 if os.environ.get("CI") else 4
+    with sync_api.sync_playwright() as p:
+        browser, page = _view_page(p, page_url, (1280, 720))
+        try:
+            page.evaluate("()=>{twin.width=1280;twin.height=720;document.getElementById('solid').checked=true;document.getElementById('avatar').value='human';}")
+            page.evaluate("__benchDraw(5)")
+            ms = page.evaluate("__benchDraw(60)")
+            print(f"drawBody mean {ms:.2f} ms at 1280x720 (limit {limit})")
+            assert ms < limit
+        finally:
+            browser.close()
+
+
+def test_camera_tiles_fit_the_window_at_1080p(page_url):
+    info = [{"cam": "C", "age": 0.1, "state": "streaming", "rtt_ms": 12}]
+    with sync_api.sync_playwright() as p:
+        browser, page = _phone_page(p, page_url, info, {})
+        try:
+            page.set_viewport_size({"width": 1920, "height": 1080})
+            page.wait_for_selector('.phonetile[data-cam="C"]')
+            page.locator(".cams").scroll_into_view_if_needed()
+            boxes = [t.bounding_box() for t in page.locator(".cams .cam").all()]
+            assert len(boxes) == 3
+            assert "Camera C · phone (joints only)" in page.locator(".phonetile").inner_text()
+            for b in boxes:
+                assert b["x"] >= 0 and b["y"] >= 0 and b["x"] + b["width"] <= 1920 and b["y"] + b["height"] <= 1080
+            assert len({round(b["width"]) for b in boxes}) == 1 and len({round(b["height"]) for b in boxes}) == 1
+            assert abs(boxes[0]["width"] / boxes[0]["height"] - 4 / 3) < 0.02
+        finally:
+            browser.close()
