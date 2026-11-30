@@ -4,6 +4,12 @@ dtom watches you through one or two webcams (plus an optional phone camera), bui
 proportions, and estimates posture, muscle load, fatigue and lower-body time-in-position. It runs entirely in the
 browser on this computer. No video or images are saved or sent.
 
+## Try it
+Public demo: `https://<github-user>.github.io/<repo>/` (published from `develop` by `.github/workflows/pages.yml`).
+Privacy: it runs entirely in your browser. No video, images or data are uploaded; there is no server and no account.
+Demo mode hides the Nymbus send, token, phone pairing and network-session export, and shows a banner. It is on for any
+host except localhost/127.0.0.1, or with `?demo=1`. Estimates, not medical advice.
+
 ## Run
 Double-click `start.bat` (Windows). It opens http://localhost:8765. The phone page is at https://<this PC>:8443/phone
 (same Wi-Fi, 6-digit pairing code). A self-signed certificate is created in `./certs/` on first run; it is gitignored.

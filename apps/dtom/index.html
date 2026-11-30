@@ -52,6 +52,13 @@
 </style>
 </head>
 <body>
+<div id="demoBanner" hidden style="background:#1b2a3a;border-bottom:1px solid #3a5a7a;color:#cfe0f0;padding:8px 14px;font:14px system-ui">Demo · runs on your device · no video or data leaves this browser · estimates, not medical advice</div>
+<script>
+// Demo mode: any host except localhost/127.0.0.1, or ?demo=1. No Nymbus, token, phone pairing or /api/* in demo.
+var DEMO=!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)||/[?&]demo=1(&|$)/.test(location.search);
+if(DEMO){document.documentElement.classList.add('demo');document.getElementById('demoBanner').hidden=false;}
+</script>
+<style>.demo #sendRow,.demo #phoneBox,.demo .cams .ptile{display:none!important}</style>
 <div id="driveBar" style="display:none;position:fixed;left:0;right:0;top:0;z-index:9998;background:#1b2a1b;border-bottom:1px solid #3a5a3a;padding:10px 14px;font:15px system-ui;color:#cfe8cf;gap:12px;align-items:center;flex-wrap:wrap">
   <b>Drive setup (parked):</b> <span id="driveCheck">check both camera pictures show your skeleton</span>
   <button id="driveUpright">Sit tall against the seat, press: set upright (3 s)</button>
@@ -99,7 +106,7 @@
     <div class="row"><b id="twinState" class="muted">dtom: learning…</b></div>
     <div class="row"><label class="muted"><input type="checkbox" id="faceTrack" checked> face tracking (laptop camera)</label> <button id="seatUpright" title="sit tall, back against the chair, 3 s: tells dtom which way is up for each camera while seated">Set upright (sit tall, 3 s)</button> <button id="faceLevel" title="sit tall, look straight ahead at the wall (not the screen), then press">Set level (look straight ahead)</button> <label class="muted">face camera <select id="faceCam"><option value="auto">auto (laptop)</option><option value="A">A</option><option value="B">B</option></select></label> <b id="faceState" class="muted">Face: starting…</b></div>
     <div class="row"><label class="muted"><input type="checkbox" id="speakOn" checked> dtom speaks: says where it hurts and the fix (first person)</label> <button id="speakTest">Test voice</button> <b id="driveSum" class="muted"></b></div>
-    <div class="row"><label class="muted"><input type="checkbox" id="sendNymbus"> send a 1-minute summary to Nymbus (this computer only, no images)</label>
+    <div class="row" id="sendRow"><label class="muted"><input type="checkbox" id="sendNymbus"> send a 1-minute summary to Nymbus (this computer only, no images)</label>
       <input id="nymbusToken" type="password" placeholder="paste ingest token once" autocomplete="off" style="width:15em">
       <span id="sendState" class="muted"></span></div>
     <div class="row"><label class="muted">body mass <input id="massKg" type="number" value="98" min="30" max="250" step="0.5" style="width:4.5em"> kg</label>
@@ -767,11 +774,11 @@ function flushMinute(){
   STRETCH.m={knee:0,elbow:0,neck:0};LOWER.m={knee_locked_s:0,hip_hang_s:0};
   MINLOG.push(doc);if(MINLOG.length>240)MINLOG.shift();
   const hadFrames=M.frames>0;resetMinute();
-  if(!hadFrames||!$('sendNymbus').checked)return;
+  if(DEMO||!hadFrames||!$('sendNymbus').checked)return;
   nyQueue.push(doc);while(nyQueue.length>240)nyQueue.shift();saveQueue();sendQueue();
 }
 async function sendQueue(){
-  if(nyBusy)return;const tok=(()=>{try{return localStorage.getItem('nymbus.token')||'';}catch(e){return '';}})();
+  if(DEMO||nyBusy)return;const tok=(()=>{try{return localStorage.getItem('nymbus.token')||'';}catch(e){return '';}})();
   if(!tok){nyLast='add the ingest token';return showSend();}
   nyBusy=true;
   try{while(nyQueue.length){let res;
@@ -903,12 +910,12 @@ function drawTiles(){for(const [k,T] of Object.entries(TILES)){const cv=T.cv,w=c
   for(const q of d.img.slice(11)){if(!ok(q))continue;g.beginPath();g.arc(...P(q),3,0,7);g.fill();}}}
 setInterval(drawTiles,100);
 const phoneCam=k=>PHONES[k]||(PHONES[k]={c:{key:k,tag:{classList:{toggle(){}}}},d:null});
-async function phoneInfo(){try{const r=await fetch('/api/info',{cache:'no-store'});if(!r.ok)return;const j=await r.json();
+async function phoneInfo(){if(DEMO)return;try{const r=await fetch('/api/info',{cache:'no-store'});if(!r.ok)return;const j=await r.json();
   const list=(j.phones||[]).map(p=>`${p.cam}: ${p.state==='streaming'||(!p.state&&p.age!=null&&p.age<2)?'<span class="ok">streaming</span>'+netText(p.cam):p.state==='connected'?'connected, no person':'paired, waiting'}`).join(' · ');
   phoneTiles(j.phones||[]);
   $('phoneBox').innerHTML=`Phone cameras: on each phone open <b>${j.phone_url}</b> · code <b>${j.code}</b> · ${list||'none paired yet'} <span class="muted">(each phone becomes the next camera: C, D, E …)</span>`;}catch(e){}}
-setInterval(phoneInfo,2000);phoneInfo();
-try{const es=new EventSource('/api/stream');es.onmessage=e=>{const d=JSON.parse(e.data);
+if(!DEMO)setInterval(phoneInfo,2000);phoneInfo();
+try{if(DEMO)throw 0;const es=new EventSource('/api/stream');es.onmessage=e=>{const d=JSON.parse(e.data);
   const all=d.phones||(d.world?{C:d}:{});for(const [k,p] of Object.entries(all)){if(!p||!p.world||!p.img)continue;
     const P=phoneCam(k);P.d={t:performance.now(),world:p.world.map(([x,y,z])=>({x,y,z})),img:p.img.map(([x,y,z,v])=>({x,y,z,visibility:v}))};
     netSample(k,p);}};}catch(e){}
@@ -1890,7 +1897,7 @@ function exportJSON(){
       range_of_motion_deg:Object.fromEntries(Object.entries(scan.rom).map(([k,r])=>[k,{min:Math.round(r.min),max:Math.round(r.max)}]))}:null,
     shadow_confidence:Object.fromEntries(Object.entries(JOINT_CENTER).map(([n,i])=>[n,Math.round(shadow.conf[i]*100)/100])),
     posture_seconds:{sitting:Math.round(pTime.sitting),standing:Math.round(pTime.standing)},coach_log:coach.log,face_log:FACE.log,posture_samples_v0:poseSamples,focus_region:FOCUS.region,samples,
-    net_session:{schema:'nymbus.net_log.v1',columns:['t_page_ms','e2e_ms','cap_to_server_ms','seq','link'],cams:Object.fromEntries(Object.entries(NET).map(([k,N])=>[k,{n:N.n,lost:N.gaps,t0:N.t0,log:N.log}]))},
+    net_session:DEMO?undefined:{schema:'nymbus.net_log.v1',columns:['t_page_ms','e2e_ms','cap_to_server_ms','seq','link'],cams:Object.fromEntries(Object.entries(NET).map(([k,N])=>[k,{n:N.n,lost:N.gaps,t0:N.t0,log:N.log}]))},
     minutes:MINLOG};
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:'application/json'}));
   a.download='twin-capture-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json';a.click();URL.revokeObjectURL(a.href);
@@ -1934,6 +1941,7 @@ $('recPose').onclick=recordPose;
 try{if(localStorage.getItem('nymbus.token'))$('nymbusToken').placeholder='token saved ✓ (paste to replace)';}catch(e){}
 $('nymbusToken').onchange=()=>{const v=$('nymbusToken').value.trim().replace(/^DTOM_INGEST_TOKEN=/,'');if(!v)return;
   try{localStorage.setItem('nymbus.token',v);}catch(e){}$('nymbusToken').value='';$('nymbusToken').placeholder='token saved ✓ (paste to replace)';sendQueue();};
+if(DEMO){$('sendNymbus').checked=false;$('sendNymbus').disabled=true;$('nymbusToken').disabled=true;}
 $('sendNymbus').onchange=()=>{if($('sendNymbus').checked)sendQueue();showSend();};
 $('faceLevel').onclick=()=>{if(performance.now()-FACE.t>1000){$('faceLevel').textContent='face not visible — try again';return;}FACE.level=FACE.pitch;$('faceLevel').textContent=`Level set ✓ (laptop camera tilt ≈ ${Math.abs(FACE.level).toFixed(0)}°)`;saveState();};
 $('startBtn').onclick=start;$('stopBtn').onclick=stop;$('calBtn').onclick=()=>calScan('standing');$('afterBtn').onclick=()=>calScan('after');
