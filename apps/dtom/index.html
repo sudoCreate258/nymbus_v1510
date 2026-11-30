@@ -104,7 +104,7 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
       <label class="muted"><input type="checkbox" id="propDrink"> drink</label>
       <label class="muted"><input type="checkbox" id="propFood"> food</label></div>
     <div class="row"><b id="twinState" class="muted">dtom: learning…</b></div>
-    <div class="row"><label class="muted"><input type="checkbox" id="faceTrack" checked> face tracking (laptop camera)</label> <button id="seatUpright" title="sit tall, back against the chair, 3 s: tells dtom which way is up for each camera while seated">Set upright (sit tall, 3 s)</button> <button id="faceLevel" title="sit tall, look straight ahead at the wall (not the screen), then press">Set level (look straight ahead)</button> <label class="muted">face camera <select id="faceCam"><option value="auto">auto (laptop)</option><option value="A">A</option><option value="B">B</option></select></label> <b id="faceState" class="muted">Face: starting…</b></div>
+    <div class="row"><label class="muted"><input type="checkbox" id="faceTrack" checked> face tracking (laptop camera)</label> <button id="seatUpright" title="sit tall, back against the chair, 3 s: tells dtom which way is up for each camera while seated">Set upright (sit tall, 3 s)</button> <button id="resetAlign" title="after you move a camera: forget how the cameras were turned to each other and learn it again">Reset camera alignment</button> <button id="faceLevel" title="sit tall, look straight ahead at the wall (not the screen), then press">Set level (look straight ahead)</button> <label class="muted">face camera <select id="faceCam"><option value="auto">auto (laptop)</option><option value="A">A</option><option value="B">B</option></select></label> <b id="faceState" class="muted">Face: starting…</b></div>
     <div class="row"><label class="muted"><input type="checkbox" id="speakOn" checked> dtom speaks: says where it hurts and the fix (first person)</label> <button id="speakTest">Test voice</button> <b id="driveSum" class="muted"></b></div>
     <div class="row" id="sendRow"><label class="muted"><input type="checkbox" id="sendNymbus"> send a 1-minute summary to Nymbus (this computer only, no images)</label>
       <input id="nymbusToken" type="password" placeholder="paste ingest token once" autocomplete="off" style="width:15em">
@@ -690,6 +690,7 @@ setInterval(()=>{const want=$('activity').value==='driving';
   if(on){const el=$('driveClock');el.textContent=`dtom is logging quietly · ${Math.floor((Date.now()-DRIVE.t0)/60000)} min`+(performance.now()-FACE.t<1500?'':' · face not visible');
     if(live('phone')&&seenObj.phone.hand){DRIVE.tot.phone+=1;if(DRIVE.m)DRIVE.m.phone_in_hand_s+=1;}}},1000);
 $('drivePark').onclick=()=>{$('activity').value='auto';DRIVE.phase='';setDrive(false);saveState();};
+$('resetAlign').onclick=()=>{for(const k of Object.keys(yawOff))delete yawOff[k];try{localStorage.removeItem('nymbus.yawoff');}catch(e){}$('resetAlign').textContent='Alignment reset ✓ — sit still 30 s';setTimeout(()=>$('resetAlign').textContent='Reset camera alignment',4000);};
 $('seatUpright').onclick=()=>{SEATCAP.until=performance.now()+3000;SEATCAP.acc={};SEATCAP.ctx='seat';$('seatUpright').textContent='Hold still, sitting tall…';setTimeout(seatFinish,3200);};
 $('driveUpright').onclick=()=>{SEATCAP.until=performance.now()+3000;SEATCAP.acc={};SEATCAP.ctx='car';$('driveUpright').textContent='Hold still, sitting tall…';setTimeout(seatFinish,3200);};
 $('driveGo').onclick=()=>{DRIVE.phase='drive';};
@@ -939,7 +940,7 @@ function loop(){
   if(!running)return;
   try{loopBody();}catch(e){console.error(e);status('Twin error (still running): '+e.message,'warn');}
   try{tickMinute();}catch(e){console.error(e);}
-  frame++; requestAnimationFrame(loop);
+  frame++; if(document.hidden)setTimeout(loop,250); else requestAnimationFrame(loop);   // a hidden tab gets no animation frames: keep measuring on a timer
 }
 const edgeSeen=q=>(q.x<.01||q.x>.99||q.y<.01||q.y>.99)?0:(q.visibility??1);
 function loopBody(){
@@ -1012,7 +1013,7 @@ function loopBody(){
   else if(tv==='coach'&&scan.done&&shadow.ready)coachStep();
   else if(tv==='puppet'&&scan.done&&shadow.ready)drawBody(puppetPose(),FS.show?{rgbOf:fsRGB}:$('strainView').checked?{rgbOf:strainRGB}:{});
   else drawTwin(shadow.ready?shadow:null);
-  if(frame%15===0&&views.length){samples.push({t:new Date().toISOString(),primary,posture:$('posture').textContent,angles:round(fused),   /* angles: raw per-camera, before tilt correction */
+  if((document.hidden?performance.now()-lastSampleT>=1000:frame%15===0)&&views.length){lastSampleT=performance.now();samples.push({t:new Date().toISOString(),hidden:document.hidden||undefined,primary,posture:$('posture').textContent,angles:round(fused),   /* angles: raw per-camera, before tilt correction */
     corrected:strain.last&&performance.now()-strain.last<1000?{trunk_lean_deg:Math.round(strain.metric.back),head_forward_cm:Math.round(strain.metric.neck*10)/10,side_view:!strain.noSide,load_pct:round(strain.pct)}:null});$('count').textContent=samples.length+' samples';}
   if($('turntable').checked&&!drag)yaw+=0.004;
 }
@@ -1027,6 +1028,7 @@ function renderTable(fused,src){
   for(const [l,r] of PAIRS)if(fused[l]!=null&&fused[r]!=null){s+=Math.abs(fused[l]-fused[r]);k++;}
   $('sym').textContent=k?(s/k).toFixed(1)+'°':'–';
 }
+let lastSampleT=0;
 let pTime={sitting:0,standing:0},pLast=null,lastPosture=null,lastPostureT=0,legMem={};
 function renderPosture(f){
   const hip=[f['L hip'],f['R hip']].filter(v=>v!=null),knee=[f['L knee'],f['R knee']].filter(v=>v!=null);
@@ -1741,7 +1743,7 @@ function camAdvice(c){
   const tips=[],now=performance.now();
   const lm=c.res?.landmarks?.length?c.res.landmarks.reduce((a,b)=>bodySize(b)>bodySize(a)?b:a):null;
   if(!lm||now-(c.lastSeen||0)>1500){
-    tips.push('can’t find you — it must see your hips AND shoulders (legs alone aren’t enough): tilt it up or move it back');
+    tips.push('can’t find you — the pose model finds people by head and shoulders, so a legs-only view gives nothing: tilt it up or move it back until your shoulders and hips are both in the picture');
     if(c.luma!=null&&c.luma<.25)tips.push('too dark — turn on a light that faces you');
     return tips;}
   const vis=lm.filter(q=>(q.visibility??0)>.5),xs=vis.map(q=>q.x),ys=vis.map(q=>q.y);
