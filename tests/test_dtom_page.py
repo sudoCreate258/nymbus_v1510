@@ -345,3 +345,37 @@ def test_camera_tiles_fit_the_window_at_1080p(page_url):
             assert abs(boxes[0]["width"] / boxes[0]["height"] - 4 / 3) < 0.02
         finally:
             browser.close()
+
+
+def _demo_visible(page):
+    return {i: page.locator(i).is_visible() for i in ("#demoBanner", "#sendNymbus", "#nymbusToken", "#phoneBox")}
+
+
+def test_demo_mode_banner_hides_nymbus_and_calls_no_api(page_url):
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            seen = []
+            page.on("request", lambda r: seen.append(r.url))
+            page.goto(page_url + "/index.html?demo=1")
+            page.wait_for_timeout(2500)
+            v = _demo_visible(page)
+            assert v == {"#demoBanner": True, "#sendNymbus": False, "#nymbusToken": False, "#phoneBox": False}
+            assert "no video or data leaves this browser" in page.locator("#demoBanner").inner_text()
+            assert not [u for u in seen if "127.0.0.1:8000" in u or "/api/" in urlparse(u).path]
+        finally:
+            browser.close()
+
+
+def test_localhost_keeps_nymbus_controls_and_no_banner(page_url):
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            page.goto(page_url + "/index.html")
+            page.wait_for_timeout(1500)
+            v = _demo_visible(page)
+            assert v == {"#demoBanner": False, "#sendNymbus": True, "#nymbusToken": True, "#phoneBox": True}
+        finally:
+            browser.close()

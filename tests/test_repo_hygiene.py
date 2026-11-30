@@ -13,12 +13,15 @@ def test_workflows_are_read_only_and_never_use_pull_request_target():
         text = path.read_text(encoding="utf-8")
         assert "pull_request_target" not in text, path.name
         data = yaml.safe_load(text)
-        assert data.get("permissions") == {"contents": "read"}, path.name
+        # 049: pages.yml is the one workflow allowed to deploy GitHub Pages (static demo page only).
+        top = ({"contents": "read", "pages": "write", "id-token": "write"}
+               if path.name == "pages.yml" else {"contents": "read"})
+        assert data.get("permissions") == top, path.name
         for name, job in data["jobs"].items():
             # 031 Part D: the one exception, the release-PR job, may open or edit a PR and nothing more.
             allowed = ({"contents": "read", "pull-requests": "write"}
-                       if (path.name, name) == ("release-pr.yml", "release-pr") else {"contents": "read"})
-            assert job.get("permissions", {"contents": "read"}) == allowed, path.name
+                       if (path.name, name) == ("release-pr.yml", "release-pr") else top)
+            assert job.get("permissions", top) == allowed, path.name
 
 
 def test_release_pr_workflow_is_manual_and_never_merges_or_tags():
