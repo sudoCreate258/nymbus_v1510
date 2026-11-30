@@ -165,9 +165,8 @@ def test_free_stretch_compensation_note_when_trunk_leans_over_10(page_url):
     assert notes == [{"joint": "hamL", "segment": "trunk", "max_deg": 14}]
 
 
-def _phone_page(page_url, info, stream):
+def _phone_page(p, page_url, info, stream):
     import json
-    p = sync_api.sync_playwright().start()
     browser = launch(p)
     page = browser.new_page(viewport={"width": 1000, "height": 900})
     page.on("pageerror", lambda e: pytest.fail(str(e)))
@@ -182,7 +181,7 @@ def _phone_page(page_url, info, stream):
 
     page.route("**/*", route)
     page.goto(page_url + "/index.html")
-    return p, browser, page
+    return browser, page
 
 
 def test_pc_page_phone_tile_draws_stick_figure_and_heartbeat_state(page_url):
@@ -193,24 +192,24 @@ def test_pc_page_phone_tile_draws_stick_figure_and_heartbeat_state(page_url):
     info = [{"cam": "C", "age": 0.1, "state": "streaming", "rtt_ms": 12},
             {"cam": "D", "age": None, "state": "connected", "rtt_ms": 7}]
     stream = {"C": {"world": [[0, 0, 0]] * 33, "img": img, "t": 1}}
-    p, browser, page = _phone_page(page_url, info, stream)
-    try:
-        page.wait_for_selector('.phonetile[data-cam="C"]')
-        tile_c, tile_d = page.locator('.phonetile[data-cam="C"]'), page.locator('.phonetile[data-cam="D"]')
-        assert "Camera C · phone (joints only)" in tile_c.inner_text()
-        assert "streaming" in tile_c.inner_text() and "12 ms" in tile_c.inner_text()
-        assert "connected, no person" in tile_d.inner_text() and "7 ms" in tile_d.inner_text()
-        assert tile_c.bounding_box()["width"] == tile_d.bounding_box()["width"]
-        page.wait_for_function(
-            "(()=>{const c=document.querySelector('.phonetile[data-cam=C] canvas');"
-            "return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4==3&&v>0)})()", timeout=5000)
-        blank = page.evaluate(  # the heartbeat-only tile stays empty: no joints are invented
-            "(()=>{const c=document.querySelector('.phonetile[data-cam=D] canvas');"
-            "return !c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4==3&&v>0)})()")
-        assert blank
-    finally:
-        browser.close()
-        p.stop()
+    with sync_api.sync_playwright() as p:
+        browser, page = _phone_page(p, page_url, info, stream)
+        try:
+            page.wait_for_selector('.phonetile[data-cam="C"]')
+            tile_c, tile_d = page.locator('.phonetile[data-cam="C"]'), page.locator('.phonetile[data-cam="D"]')
+            assert "Camera C · phone (joints only)" in tile_c.inner_text()
+            assert "streaming" in tile_c.inner_text() and "12 ms" in tile_c.inner_text()
+            assert "connected, no person" in tile_d.inner_text() and "7 ms" in tile_d.inner_text()
+            assert tile_c.bounding_box()["width"] == tile_d.bounding_box()["width"]
+            page.wait_for_function(
+                "(()=>{const c=document.querySelector('.phonetile[data-cam=C] canvas');"
+                "return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4==3&&v>0)})()", timeout=5000)
+            blank = page.evaluate(  # the heartbeat-only tile stays empty: no joints are invented
+                "(()=>{const c=document.querySelector('.phonetile[data-cam=D] canvas');"
+                "return !c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4==3&&v>0)})()")
+            assert blank
+        finally:
+            browser.close()
 
 
 def test_phone_page_hint_and_camera_fallback_order(page_url):
