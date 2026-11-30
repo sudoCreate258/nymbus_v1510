@@ -28,6 +28,8 @@
   button{cursor:pointer} button:disabled{opacity:.45;cursor:not-allowed}
   button.primary{background:linear-gradient(180deg,#8fe66a,#5cb83c);color:#0b1408;border:0;font-weight:600}
   .cams{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .cams.n5{grid-template-columns:repeat(3,1fr)}
+  .cams .cam{width:100%;min-width:0}
   .cam{position:relative;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:4/3}
   .cam canvas.ov{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;transform-origin:0 0}
   .cam video{width:100%;height:100%;object-fit:cover;opacity:.0;transition:opacity .2s;transform-origin:0 0}
@@ -115,10 +117,10 @@
     <div class="row"><button id="calExport">Export calibration</button> <button id="calImport">Import calibration</button><button id="calApply" style="display:none">Apply import</button><input type="file" id="calFile" accept=".json,application/json" style="display:none">
       <span class="muted" id="calInfo">Moves your scan, tilt, upright and settings to another browser or machine (no token, no minutes).</span></div>
     <div class="row"><span class="muted">View</span>
-      <button data-view="front">Front</button><button data-view="quarter">3/4</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="top">Top</button>
+      <button data-view="front">Front</button><button data-view="quarter">3/4</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="top">Top</button><button id="resetView">Reset view</button>
       <button id="forgetBtn" title="clears the scan and leg memory saved in this browser">Forget saved scan</button>
       <span class="muted" id="saveInfo"></span></div>
-    <div class="row muted">Drag to rotate (full 360°, up/down too) · double-click to reset view · orange = joints moving now · green ring = calibrated joint · dim/dashed = remembered (not seen right now)</div>
+    <div class="row muted">Drag to orbit and tilt · wheel or pinch to zoom · double-click / double-tap to reset view · orange = joints moving now · green ring = calibrated joint · dim/dashed = remembered (not seen right now)</div>
     <div class="row">
       <label class="muted">Shadow memory
         <select id="memory"><option value="0.15">fast (follows you)</option><option value="0.06" selected>steady (fills in)</option><option value="0.02">slow (holds shape)</option></select></label>
@@ -223,6 +225,10 @@ let standing=null, after=null, samples=[], calBuf=null;
 const prevAngles={}, motion={}, smooth={};
 const twin=$('twin'), g=twin.getContext('2d');
 let yaw=0.6, pitch=0.2, drag=null, viewScale=1;
+const VIEW_KEY='nymbus.view.v1',VIEW={zoom:1},PITCH_MIN=-10*Math.PI/180,PITCH_MAX=60*Math.PI/180,ZOOM_MIN=.6,ZOOM_MAX=2.5;
+const clampZoom=z=>Math.max(ZOOM_MIN,Math.min(ZOOM_MAX,z)),clampPitch=p=>Math.max(PITCH_MIN,Math.min(PITCH_MAX,p));
+const saveView=()=>{try{localStorage.setItem(VIEW_KEY,JSON.stringify({yaw,pitch,zoom:VIEW.zoom}));}catch(e){}};
+function resetView(){yaw=.6;pitch=.2;VIEW.zoom=1;saveView();}
 
 const I={nose:0,lEar:7,rEar:8,lSh:11,rSh:12,lEl:13,rEl:14,lWr:15,rWr:16,lHip:23,rHip:24,lKn:25,rKn:26,lAn:27,rAn:28,lHeel:29,rHeel:30,lFoot:31,rFoot:32};
 const JOINTS=[
@@ -561,7 +567,7 @@ setInterval(()=>{try{if(!FS.on)return;const fresh=strain.last&&performance.now()
   fsFeed(performance.now(),romValues(),{trunk:fresh?strain.metric?.back:null});$('fsInfo').textContent=`Held ranges: ${Object.keys(FS.held).length} joints`;if(performance.now()-FS.t0>0&&Math.floor(performance.now()/1000)%2===0)fsRender();}catch(e){}},50);
 
 // ---- calibration export / import (no token, no minutes, no queue)
-const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff',ROM_KEY];
+const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff','nymbus.view.v1',ROM_KEY];
 $('calExport').onclick=()=>{const o={format:'dtom-calibration',version:1,exported_at:new Date().toISOString(),keys:{}};
   for(const k of CAL_KEYS){try{const v=localStorage.getItem(k);if(v!=null)o.keys[k]=JSON.parse(v);}catch(e){}}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download=`dtom-calibration-${o.exported_at.slice(0,10)}.json`;a.click();
@@ -879,11 +885,15 @@ function luma(c){
 let frame=0,primaryScore={A:0,B:0,C:0};
 const PHONES={};   // phone cameras C, D, E ... (each paired phone streams joints only)
 const TILES={};   // phone camera tiles next to the webcam previews: a stick figure from the received 2D joints (no video exists)
+function layoutCams(){const box=document.querySelector('.cams');if(!box)return;const n=box.children.length,c=n>=5?3:2;
+  box.classList.toggle('n5',n>=5);   // 2 across for 2-4 cameras, 3 across for 5-6
+  // keep the whole panel inside the window: tile height <= (window height - margin) / rows, width follows the 4:3 aspect
+  box.style.maxWidth=`calc((100vh - 24px) / ${Math.ceil(n/c)} * ${c*4/3} + ${(c-1)*8}px)`;}
 function phoneTiles(list){const box=document.querySelector('.cams');if(!box)return;
   for(const p of list){let T=TILES[p.cam];
     if(!T){const el=document.createElement('div');el.className='cam phonetile';el.dataset.cam=p.cam;
       el.innerHTML='<canvas class="stick" style="width:100%;height:100%;background:#0b110d"></canvas><span class="tag">Camera '+p.cam+' · phone (joints only)</span><span class="tag pstat" style="top:auto;bottom:6px"></span>';
-      box.appendChild(el);T=TILES[p.cam]={el,cv:el.querySelector('canvas'),st:el.querySelector('.pstat'),state:'waiting'};}
+      box.appendChild(el);layoutCams();T=TILES[p.cam]={el,cv:el.querySelector('canvas'),st:el.querySelector('.pstat'),state:'waiting'};}
     T.state=p.state||(p.age!=null&&p.age<2?'streaming':'waiting');
     T.st.textContent=(T.state==='streaming'?'streaming':T.state==='connected'?'connected, no person':'waiting')+(p.rtt_ms!=null?' · '+p.rtt_ms+' ms':'');}}
 function drawTiles(){for(const [k,T] of Object.entries(TILES)){const cv=T.cv,w=cv.clientWidth||320,h=cv.clientHeight||240;if(cv.width!==w)cv.width=w;if(cv.height!==h)cv.height=h;
@@ -1258,14 +1268,21 @@ function postureNotes(M){
   return notes.length?notes:['posture looks neutral right now'];
 }
 function covColor(c,alpha=1){const g=Math.round(90+150*c),r=Math.round(150-110*c),b=Math.round(150-90*c);return `rgba(${r},${g},${b},${alpha})`;}
+// soft elliptical shadow on the floor under the feet / chair
+function groundShadow(M,w,h){const f=[27,28,31,32].map(i=>M[i]).filter(Boolean);if(!f.length)return;
+  const c={x:f.reduce((a,p)=>a+p.x,0)/f.length,y:1.0,z:f.reduce((a,p)=>a+p.z,0)/f.length},P=project(c,w,h),r=.38*h*.42*viewScale*FRAME.z*P[3];
+  const ry=Math.max(.12,Math.abs(Math.sin(pitch)))*r;g.save();g.translate(P[0],P[1]);g.scale(1,ry/r);
+  const gr=g.createRadialGradient(0,0,r*.1,0,0,r);gr.addColorStop(0,'rgba(0,0,0,.5)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.beginPath();g.arc(0,0,r,0,7);g.fill();g.restore();}
 function drawBody(pose,opt={}){
   const w=twin.width,h=twin.height;g.clearRect(0,0,w,h);
   if(pose&&!scan.active&&!scan.waiting)frameFit(pose,w,h,true);else frameNeutral();
+  g.save();g.translate(FRAME.sx*w,h*.52);g.scale(VIEW.zoom,VIEW.zoom);g.translate(-FRAME.sx*w,-h*.52);   // user zoom (view controls)
   g.strokeStyle='rgba(126,217,87,.10)';g.lineWidth=1;
   for(let i=-5;i<=5;i++){const a=project({x:i*.2,y:1.0,z:-1},w,h),b=project({x:i*.2,y:1.0,z:1},w,h);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke();
     const c=project({x:-1,y:1.0,z:i*.2},w,h),d=project({x:1,y:1.0,z:i*.2},w,h);g.beginPath();g.moveTo(c[0],c[1]);g.lineTo(d[0],d[1]);g.stroke();}
   const M=pose||bodyModel(),P=M.map(p=>p?project(p,w,h):null);
   if(pose&&!scan.active){computeStrain(M);if(recBuf)recBuf.push(poseSnapshot(M));}
+  groundShadow(M,w,h);
   // floor shadow: every bone dropped onto the floor gives the eye a depth cue
   g.lineCap='round';g.strokeStyle='rgba(0,0,0,.45)';
   for(const [a,b] of BONES){if(!M[a]||!M[b])continue;const fa=project({...M[a],y:1.0},w,h),fb=project({...M[b],y:1.0},w,h);
@@ -1275,6 +1292,7 @@ function drawBody(pose,opt={}){
   drawFigure(M,P,w,h,rgbOf,1,$('solid').checked,false);
   let pl=[];if(pose&&!scan.active&&!scan.waiting)pl=actv()==='driving'?carNotes(M):drawProps(M,w,h);
   if(opt.ghost){const GP=opt.ghost.map(p=>p?project(p,w,h):null);drawFigure(opt.ghost,GP,w,h,()=>[108,196,255],.8,false,true);}   // the fix, drawn over you
+  g.restore();
   g.font='16px Segoe UI';g.textAlign='left';g.fillStyle='rgba(238,243,238,.85)';
   if(opt.lines){textPanel([...opt.lines.map(([t,col],k)=>[t,col,!k]),...pl],w,h);}
   else if(scan.waiting){g.font='600 26px Segoe UI';g.textAlign='center';g.fillText('Walk in until a camera sees you head to feet',w/2,48);
@@ -1300,9 +1318,11 @@ function hull2(pts){pts=[...pts].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a
 function drawHumanoid(M,P,w,h,rgbOf,alpha){
   const ppm=i=>h*0.42*viewScale*FRAME.z*P[i][3],items=[];
   const shade=(c,k,a=alpha)=>`rgba(${Math.min(255,c[0]*k)|0},${Math.min(255,c[1]*k)|0},${Math.min(255,c[2]*k)|0},${a})`;
-  const taper=(A,B,ra,rb,c)=>{const dx=B[0]-A[0],dy=B[1]-A[1],l=Math.hypot(dx,dy)||1,nx=-dy/l,ny=dx/l;
-    for(const [Q,r] of [[A,ra],[B,rb]]){g.fillStyle=shade(c,.62);g.beginPath();g.arc(Q[0],Q[1],r,0,Math.PI*2);g.fill();}
-    const gr=g.createLinearGradient(A[0]-nx*ra,A[1]-ny*ra,A[0]+nx*ra,A[1]+ny*ra);gr.addColorStop(0,shade(c,.45));gr.addColorStop(.6,shade(c,.95));gr.addColorStop(1,shade(c,.6));
+  const LIGHT=[-.55,-.83];   // fixed light from the upper left; the side of a limb facing it is lighter
+  const taper=(A,B,ra,rb,c)=>{const dx=B[0]-A[0],dy=B[1]-A[1],l=Math.hypot(dx,dy)||1;let nx=-dy/l,ny=dx/l;if(nx*LIGHT[0]+ny*LIGHT[1]<0){nx=-nx;ny=-ny;}
+    const dk=Math.max(.6,Math.min(1.1,(A[3]+B[3])/2));   // nearer limbs are brighter, far ones darker
+    for(const [Q,r] of [[A,ra],[B,rb]]){const cg=g.createRadialGradient(Q[0]+LIGHT[0]*r*.4,Q[1]+LIGHT[1]*r*.4,r*.1,Q[0],Q[1],r);cg.addColorStop(0,shade(c,1.0*dk));cg.addColorStop(1,shade(c,.55*dk));g.fillStyle=cg;g.beginPath();g.arc(Q[0],Q[1],r,0,Math.PI*2);g.fill();}   // round joint caps
+    const gr=g.createLinearGradient(A[0]-nx*ra,A[1]-ny*ra,A[0]+nx*ra,A[1]+ny*ra);gr.addColorStop(0,shade(c,.5*dk));gr.addColorStop(.7,shade(c,.95*dk));gr.addColorStop(1,shade(c,1.1*dk));
     g.fillStyle=gr;g.beginPath();g.moveTo(A[0]+nx*ra,A[1]+ny*ra);g.lineTo(B[0]+nx*rb,B[1]+ny*rb);g.lineTo(B[0]-nx*rb,B[1]-ny*rb);g.lineTo(A[0]-nx*ra,A[1]-ny*ra);g.closePath();g.fill();};
   const mixC=(a,b)=>{const x=rgbOf(a),y=rgbOf(b);return [0,1,2].map(k=>(x[k]+y[k])/2);};
   const limb=(a,b,frac,ka,kb,ci)=>{if(!M[a]||!M[b])return;const r=segR(frac,d3(M[a],M[b]));
@@ -1834,11 +1854,21 @@ function drawTwin(v){frameNeutral();
     if(standing?.angles?.[n]!=null){g.strokeStyle='rgba(126,217,87,.8)';g.lineWidth=1.5;g.beginPath();g.arc(x,y,h/70,0,Math.PI*2);g.stroke();}
   }
 }
-twin.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,yaw,pitch};twin.setPointerCapture(e.pointerId);});
-twin.addEventListener('pointermove',e=>{if(!drag)return;yaw=drag.yaw+(e.clientX-drag.x)/200;pitch=Math.max(-1.5,Math.min(1.5,drag.pitch+(e.clientY-drag.y)/200));});
-twin.addEventListener('pointerup',()=>drag=null);
+// view controls: one pointer drags (orbit / tilt), two pointers pinch (zoom), wheel zooms, double-tap / button resets
+const ptrs=new Map();let pinch0=null,lastTap=0;twin.style.touchAction='none';
+twin.addEventListener('pointerdown',e=>{ptrs.set(e.pointerId,[e.clientX,e.clientY]);try{twin.setPointerCapture(e.pointerId);}catch(_){}
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch0={d:Math.hypot(a[0]-b[0],a[1]-b[1])||1,z:VIEW.zoom};drag=null;}
+  else if(ptrs.size===1){drag={x:e.clientX,y:e.clientY,yaw,pitch};
+    if(e.pointerType==='touch'){const t=performance.now();if(t-lastTap<350){resetView();drag=null;}lastTap=t;}}});
+twin.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+  if(pinch0&&ptrs.size===2){const [a,b]=[...ptrs.values()];VIEW.zoom=clampZoom(pinch0.z*Math.hypot(a[0]-b[0],a[1]-b[1])/pinch0.d);return;}
+  if(!drag)return;yaw=drag.yaw+(e.clientX-drag.x)/200;pitch=clampPitch(drag.pitch+(e.clientY-drag.y)/200);});
+const endPtr=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch0=null;if(ptrs.size===0){drag=null;saveView();}};
+twin.addEventListener('pointerup',endPtr);twin.addEventListener('pointercancel',endPtr);
+twin.addEventListener('wheel',e=>{e.preventDefault();VIEW.zoom=clampZoom(VIEW.zoom*Math.exp(-e.deltaY/500));saveView();},{passive:false});
+$('resetView').onclick=resetView;
 const VIEWS={front:[0,.1],quarter:[.6,.2],side:[Math.PI/2,.1],back:[Math.PI,.1],top:[.3,1.45]};
-document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{$('turntable').checked=false;[yaw,pitch]=VIEWS[b.dataset.view];});twin.addEventListener('dblclick',()=>{yaw=.6;pitch=.2;});
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{$('turntable').checked=false;[yaw,pitch]=VIEWS[b.dataset.view];});twin.addEventListener('dblclick',resetView);
 
 async function calScan(which){
   $('calInfo').textContent='Hold still… 3';calBuf=[];
@@ -1896,6 +1926,10 @@ async function checkUpdate(){try{const t=await (await fetch(location.pathname,{c
   if(pageSig&&sig!==pageSig){saveState();status('Page updated — reloading…','ok');setTimeout(()=>location.replace(location.pathname+'?v='+Date.now()),300);   /* new URL each time: the browser can't hand back a cached old page */}pageSig=sig;}catch(e){}}
 if(location.protocol.startsWith('http')){checkUpdate();setInterval(checkUpdate,3000);}
 const saved=loadState();
+try{const v=JSON.parse(localStorage.getItem(VIEW_KEY)||'null');if(v&&isFinite(v.yaw)&&isFinite(v.pitch)&&isFinite(v.zoom)){yaw=v.yaw;pitch=clampPitch(v.pitch);VIEW.zoom=clampZoom(v.zoom);}}catch(e){}
+// test hook: mean drawBody time in ms for n frames of the still model (no camera needed)
+window.__view={project:(p,w,h)=>project(p,w,h),state:()=>({yaw,pitch,zoom:VIEW.zoom})};
+window.__benchDraw=n=>{const t=performance.now();for(let i=0;i<n;i++)drawBody();return (performance.now()-t)/n;};
 $('recPose').onclick=recordPose;
 try{if(localStorage.getItem('nymbus.token'))$('nymbusToken').placeholder='token saved ✓ (paste to replace)';}catch(e){}
 $('nymbusToken').onchange=()=>{const v=$('nymbusToken').value.trim().replace(/^DTOM_INGEST_TOKEN=/,'');if(!v)return;
