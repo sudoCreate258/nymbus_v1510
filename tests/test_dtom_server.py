@@ -116,7 +116,7 @@ def test_pairing_info_on_the_pc_port(srv):
     status, body = call(base + "/api/info")
     assert status == 200 and body["code"] == srv.CODE and body["paired"] is True
     assert body["phone_url"] == "https://192.0.2.10:8443/phone"
-    assert body["phones"] == [{"cam": "D", "ip": "10.0.0.9", "age": None}]
+    assert body["phones"] == [{"cam": "D", "ip": "10.0.0.9", "age": None, "state": "waiting", "rtt_ms": None}]
 
 
 @pytest.mark.parametrize("path", ["/server.py", "/certs/", "/certs/phone.key", "/certs/phone.crt"])
@@ -134,7 +134,10 @@ def info(base):
 
 
 def test_heartbeat_marks_connected_without_storing_joints(srv):
-    base = srv.start()
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", 8765)) == 0:
+            pytest.skip("port 8765 is in use (a dtom server is running)")
+    base = srv.start(8765)  # /api/info answers only on the PC port
     code = {"code": srv.CODE}
     call(base + "/api/pair", code)
     assert info(base)["state"] == "waiting"
