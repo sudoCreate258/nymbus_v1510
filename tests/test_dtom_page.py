@@ -398,3 +398,53 @@ def test_marked_monitors_persist_show_and_clear(page_url):
             assert page.evaluate("localStorage.getItem('nymbus.screens')") is None
         finally:
             browser.close()
+
+
+POSTURE_HOLD = """()=>{window.__noSave=true;const H=__posture.hold,out=[];
+  for(const [p,t] of [['sitting',0],['standing',1000],['standing',9000],['–',9500],['standing',11001],
+                      ['sitting',12000],['standing',13000],['sitting',14000],['sitting',23999],['sitting',24000]])out.push(H(p,t));
+  return out;}"""
+
+
+def test_posture_switches_only_after_10_s(page_url):
+    assert _fs_run(page_url, POSTURE_HOLD) == [
+        "sitting", "sitting", "sitting", "–", "standing",  # standing held 10 s from t=1 s: switches at 11 s
+        "standing", "standing", "standing", "standing", "sitting"]  # back to sitting only after 10 s more
+
+
+DRIVE_AND_SEAT = """()=>{window.__noSave=true;const P=__posture,L=document.getElementById('legsHidden'),day=24*3600*1000,out={};
+  P.shadow.seat={x:0,y:0,z:0,at:new Date(Date.now()-3600*1000).toISOString()};P.seatExpire();out.kept1h=!!P.shadow.seat;
+  P.shadow.seat.at=new Date(Date.now()-day-3600*1000).toISOString();P.seatExpire();out.kept25h=!!P.shadow.seat;
+  L.value='auto';P.driveLegs(true);out.driving=L.value;P.driveLegs(false);out.afterDrive=L.value;
+  L.value='standing';P.driveLegs(false);out.userChoiceKept=L.value;       // no drive in progress: a user's choice stays
+  for(const id of ['driveCancel','drivePark']){P.driveLegs(true);document.getElementById(id).click();out[id]=L.value;}
+  P.shadow.seat={x:0,y:0,z:0,at:new Date().toISOString()};L.value='seated';
+  document.getElementById('resetAlign').click();out.resetSeat=P.shadow.seat;out.resetLegs=L.value;
+  return out;}"""
+
+
+def test_drive_legs_reset_and_seat_marker_expires(page_url):
+    r = _fs_run(page_url, DRIVE_AND_SEAT)
+    assert r["kept1h"] is True and r["kept25h"] is False  # seat marker expires after 24 h
+    assert r["driving"] == "seated" and r["afterDrive"] == "auto"
+    assert r["userChoiceKept"] == "standing"
+    assert r["driveCancel"] == "auto" and r["drivePark"] == "auto"
+    assert r["resetSeat"] is None and r["resetLegs"] == "auto"  # Reset camera alignment = cameras moved
+
+
+def test_reload_after_a_drive_and_an_old_seat_marker(page_url):
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(page_url) else r.abort())
+            page.goto(page_url + "/index.html")
+            page.evaluate("""()=>{window.__noSave=true;const old=new Date(Date.now()-2*24*3600*1000).toISOString();
+              localStorage.setItem('nymbus.twin.v1',JSON.stringify({v:3,savedAt:Date.now(),set:{activity:'driving',legsHidden:'seated'},
+                seat:{x:0,y:0,z:0,at:old}}));}""")
+            page.reload()
+            got = page.evaluate("[document.getElementById('legsHidden').value,document.getElementById('activity').value,"
+                                "__posture.shadow.seat,document.getElementById('seatBtn').textContent]")
+            assert got == ["auto", "auto", None, "Mark my seat"]
+        finally:
+            browser.close()
