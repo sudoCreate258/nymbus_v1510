@@ -398,3 +398,23 @@ def test_marked_monitors_persist_show_and_clear(page_url):
             assert page.evaluate("localStorage.getItem('nymbus.screens')") is None
         finally:
             browser.close()
+
+
+LAPTOP = """()=>{const f=__laptopTop,eye={x:0,y:-.6,z:0},out={};
+  const near=(r,fwd)=>{const l=Math.hypot(fwd.x,fwd.z);return (r.T.x-eye.x)*fwd.x/l+(r.T.z-eye.z)*fwd.z/l;};
+  for(const [name,cam,fwd] of [['close',{x:0,y:.05,z:-.08},{x:0,y:0,z:-1}],     // raised laptop, distance read short
+                               ['level',{x:.02,y:-.01,z:-.03},{x:0,y:0,z:-1}],   // camera almost at the eye
+                               ['turned',{x:.06,y:.08,z:-.06},{x:.6,y:0,z:-.8}], // facing off-axis
+                               ['normal',{x:.03,y:.12,z:-.55},{x:0,y:0,z:-1}]]){ // a usual 55 cm laptop: left alone
+    const r=f(eye,cam,fwd);out[name]={top:near(r,fwd),screenNear:near(r,fwd)-.05,deckNear:near(r,fwd)-r.deck,
+      dy:r.T.y-(eye.y+cam.y),moved:Math.hypot(r.T.x-(eye.x+cam.x),r.T.z-(eye.z+cam.z))};}
+  return out;}"""
+
+
+def test_laptop_prop_stays_in_front_of_the_face(page_url):
+    r = _fs_run(page_url, LAPTOP)
+    for name in ("close", "level", "turned"):
+        assert r[name]["screenNear"] >= 0.25 - 1e-9, name  # whole screen >= 25 cm in front of the eye
+        assert r[name]["deckNear"] >= 0.10 - 1e-9, name  # keyboard stops >= 10 cm in front of the eye
+        assert abs(r[name]["dy"]) < 1e-9, name  # height as measured
+    assert r["normal"]["moved"] < 1e-9 and abs(r["normal"]["top"] - 0.55) < 1e-9  # a real distance is not touched
