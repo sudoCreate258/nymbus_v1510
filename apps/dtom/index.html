@@ -600,9 +600,20 @@ window.__fs={start:fsStart,feed:fsFeed,stop:fsStop,FS};   // test hook: inject s
 setInterval(()=>{try{if(!FS.on)return;const fresh=strain.last&&performance.now()-strain.last<800&&!strain.noSide;
   fsFeed(performance.now(),romValues(),{trunk:fresh?strain.metric?.back:null});$('fsInfo').textContent=`Held ranges: ${Object.keys(FS.held).length} joints`;if(performance.now()-FS.t0>0&&Math.floor(performance.now()/1000)%2===0)fsRender();}catch(e){}},50);
 
+// ---- standing eye height per face camera (bug 12 part B): how far the face sits above that camera when standing,
+// from FACE.cam.y (metres, the camera measured from the face, y down). Compared only with the same camera's own value,
+// so camera tilt scales the sit/stand drop by cos(tilt) and is not corrected. No value for the face camera → the seat guess (part A).
+const STANDEYE_KEY='nymbus.standeye',EYE_STAND_M=.15,EYE_SIT_M=.25;   // real sit-to-stand eye drop ≈ .3–.45 m
+let STANDEYE=(()=>{try{const v=JSON.parse(localStorage.getItem(STANDEYE_KEY)||'null');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch(e){return {};}})();
+function headPosture(){const ref=STANDEYE[FACE.camKey];if(!ref||!FACE.cam||!(performance.now()-FACE.t<1000))return null;
+  const drop=ref.h-FACE.cam.y;return drop<=EYE_STAND_M?'standing':drop>=EYE_SIT_M?'sitting':null;}
+function saveStandEye(){try{if(Object.keys(STANDEYE).length)localStorage.setItem(STANDEYE_KEY,JSON.stringify(STANDEYE));else localStorage.removeItem(STANDEYE_KEY);}catch(e){}}
+function forgetStandEye(){STANDEYE={};saveStandEye();}
 // ---- calibration export / import (no token, no minutes, no queue)
-const CAL_KEYS=['nymbus.twin.v1','nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff','nymbus.view.v1','nymbus.screens',ROM_KEY];
-$('calExport').onclick=()=>{const o={format:'dtom-calibration',version:1,exported_at:new Date().toISOString(),keys:{}};
+// version 2 adds nymbus.standeye; a version 1 file imports without it and clears any stored value (falls back to the seat guess)
+const CAL_VERSION=2;
+const CAL_KEYS=['nymbus.twin.v1',STANDEYE_KEY,'nymbus.carlevel','nymbus.seatlevel','nymbus.yawoff','nymbus.view.v1','nymbus.screens',ROM_KEY];
+$('calExport').onclick=()=>{const o={format:'dtom-calibration',version:CAL_VERSION,exported_at:new Date().toISOString(),keys:{}};
   for(const k of CAL_KEYS){try{const v=localStorage.getItem(k);if(v!=null)o.keys[k]=JSON.parse(v);}catch(e){}}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download=`dtom-calibration-${o.exported_at.slice(0,10)}.json`;a.click();
   $('calInfo').textContent=`Exported ${Object.keys(o.keys).length} items. Keep the file private: it contains your body measurements.`;};
@@ -611,15 +622,17 @@ function calPreview(k){const t=k['nymbus.twin.v1']||{},st=t.set||{},cams=new Set
   for(const id of Object.keys(st)){const m=/^([a-z])(Turn|Flip|Back|Mirror)$/.exec(id);if(m)cams.add(m[1].toUpperCase());const z=/^z([A-Z])$/.exec(id);if(z)cams.add(z[1]);}
   for(const id of Object.keys(k['nymbus.yawoff']||{}))if(/^[A-Za-z]$/.test(id))cams.add(id.toUpperCase());
   const sc=t.scan&&t.scan.done&&t.savedAt?'scan from '+new Date(t.savedAt).toISOString().slice(0,10):'no scan';
-  return `${sc}, cameras ${[...cams].sort().join(', ')||'none'}, mass ${st.massKg?'set':'not set'}`;}
+  const se=Object.keys(k[STANDEYE_KEY]||{}).sort();
+  return `${sc}, cameras ${[...cams].sort().join(', ')||'none'}, mass ${st.massKg?'set':'not set'}, standing eye height ${se.length?'camera '+se.join(', '):'none'}`;}
 function calValidate(o){
   if(!o||typeof o!=='object'||o.format!=='dtom-calibration')throw new Error('not a dtom calibration file');
-  if(o.version!==1)throw new Error('unsupported calibration version '+o.version);
+  if(o.version!==1&&o.version!==2)throw new Error('unsupported calibration version '+o.version);
   if(!o.keys||typeof o.keys!=='object'||Array.isArray(o.keys))throw new Error('calibration values are missing');
-  const k={};for(const key of CAL_KEYS){if(!(key in o.keys))continue;const v=o.keys[key];
+  const k={};for(const key of CAL_KEYS){if(!(key in o.keys)||(key===STANDEYE_KEY&&o.version<2))continue;const v=o.keys[key];
     if(v===null||typeof v!=='object')throw new Error('wrong value type for '+key);
     if(key==='nymbus.twin.v1'){if(Array.isArray(v)||(v.set!=null&&typeof v.set!=='object')||(v.scan!=null&&typeof v.scan!=='object')||(v.savedAt!=null&&typeof v.savedAt!=='number'))throw new Error('wrong value type for '+key);}
     else if(key===ROM_KEY){if(!Array.isArray(v))throw new Error('wrong value type for '+key);}
+    else if(key===STANDEYE_KEY){if(Array.isArray(v)||Object.values(v).some(e=>!e||typeof e!=='object'||!Number.isFinite(e.h)))throw new Error('wrong value type for '+key);}
     else if(Array.isArray(v))throw new Error('wrong value type for '+key);
     k[key]=v;}
   if(!Object.keys(k).length)throw new Error('no calibration values in file');
@@ -629,6 +642,7 @@ $('calFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';calP
   try{const k=calValidate(JSON.parse(await f.text()));calPending=k;$('calInfo').textContent='Import preview: '+calPreview(k)+'. Click Apply import to replace your current calibration.';$('calApply').style.display='';}
   catch(err){$('calInfo').textContent='Import rejected, nothing changed: '+err.message;}};
 $('calApply').onclick=()=>{if(!calPending)return;
+  if(!(STANDEYE_KEY in calPending))localStorage.removeItem(STANDEYE_KEY);   // old file (or none in it): no stale eye height from another camera position
   for(const [k,v] of Object.entries(calPending))localStorage.setItem(k,JSON.stringify(v));
   calPending=null;$('calInfo').textContent='Imported. Reloading…';window.__noSave=true;setTimeout(()=>location.replace(location.pathname),600);};
 function strainLines(){
@@ -728,7 +742,7 @@ $('markScreen').onclick=()=>{const btn=$('markScreen'),buf=[],t0=performance.now
     try{localStorage.setItem('nymbus.screens',JSON.stringify(SCREENS));}catch(e){}showScreens();btn.textContent='Mark a monitor (look at its middle, 2 s)';},100);};
 $('clearScreens').onclick=()=>{SCREENS=[];try{localStorage.removeItem('nymbus.screens');}catch(e){}showScreens();};
 setTimeout(showScreens,0);
-$('resetAlign').onclick=()=>{for(const k of Object.keys(yawOff))delete yawOff[k];try{localStorage.removeItem('nymbus.yawoff');}catch(e){}forgetSeat();$('legsHidden').value='auto';saveState();$('resetAlign').textContent='Alignment reset ✓ — sit still 30 s';setTimeout(()=>$('resetAlign').textContent='Reset camera alignment',4000);};
+$('resetAlign').onclick=()=>{for(const k of Object.keys(yawOff))delete yawOff[k];try{localStorage.removeItem('nymbus.yawoff');}catch(e){}forgetSeat();forgetStandEye();$('legsHidden').value='auto';saveState();$('resetAlign').textContent='Alignment reset ✓ — sit still 30 s';setTimeout(()=>$('resetAlign').textContent='Reset camera alignment',4000);};
 $('seatUpright').onclick=()=>{SEATCAP.until=performance.now()+3000;SEATCAP.acc={};SEATCAP.ctx='seat';$('seatUpright').textContent='Hold still, sitting tall…';setTimeout(seatFinish,3200);};
 $('driveUpright').onclick=()=>{SEATCAP.until=performance.now()+3000;SEATCAP.acc={};SEATCAP.ctx='car';$('driveUpright').textContent='Hold still, sitting tall…';setTimeout(seatFinish,3200);};
 $('driveGo').onclick=()=>{DRIVE.phase='drive';};
@@ -1092,6 +1106,7 @@ function renderPosture(f){
   const inFrame=q=>(q.visibility??0)>.7&&q.y<.97&&q.y>.02&&q.x>.02&&q.x<.98;
   const kneeSeen=(lastViews||[]).some(v=>inFrame(v.img[25])||inFrame(v.img[26]));
   let p=!hip.length?'–':(kneeSeen&&knee.length&&avg(hip)<130&&avg(knee)<140)?'sitting':avg(hip)>155?'standing':kneeSeen?'moving':'–';
+  if(!kneeSeen){const hp=headPosture();if(hp)p=hp;}   // knees unseen: head height in the face camera vs its standing eye height
   if(p==='–'&&actv()==='standdesk')p='standing';
   p=postureHold(p,Date.now());seatExpire();
   $('posture').textContent=p;if(p==='sitting'||p==='standing'){lastPosture=p;lastPostureT=Date.now();}const t=performance.now()/1000;if(pLast&&pTime[p]!=null)pTime[p]+=t-pLast;pLast=t;
@@ -1950,15 +1965,22 @@ $('resetView').onclick=resetView;
 const VIEWS={front:[0,.1],quarter:[.6,.2],side:[Math.PI/2,.1],back:[Math.PI,.1],top:[.3,1.45]};
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{$('turntable').checked=false;[yaw,pitch]=VIEWS[b.dataset.view];});twin.addEventListener('dblclick',resetView);
 
+function standEyeFrom(eyes,at){const by={};for(const e of eyes)(by[e.k]||(by[e.k]=[])).push(e.y);
+  const k=Object.keys(by).sort((a,b)=>by[b].length-by[a].length)[0];
+  if(!k||by[k].length<5)return ' Face not seen: no standing eye height saved (hidden knees fall back to the seat guess).';
+  const v=by[k].slice().sort((a,b)=>a-b);STANDEYE[k]={h:Math.round(v[v.length>>1]*1000)/1000,at,n:v.length};saveStandEye();
+  return ` Standing eye height saved for camera ${k}.`;}
 async function calScan(which){
   $('calInfo').textContent='Hold still… 3';calBuf=[];
+  const eyes=[],eyeIv=which==='standing'?setInterval(()=>{if(FACE.cam&&performance.now()-FACE.t<300)eyes.push({k:FACE.camKey,y:FACE.cam.y});},100):null;
   for(const n of [2,1]){await new Promise(r=>setTimeout(r,1000));$('calInfo').textContent='Hold still… '+n;}
-  await new Promise(r=>setTimeout(r,1000));const buf=calBuf;calBuf=null;
+  await new Promise(r=>setTimeout(r,1000));const buf=calBuf;calBuf=null;if(eyeIv)clearInterval(eyeIv);
   if(!buf.length){$('calInfo').textContent='No one detected — make sure a camera sees you head to feet.';return;}
   const avg={};for(const tr of tbody.children){const n=tr.dataset.j,v=buf.map(b=>b[n]).filter(x=>x!=null);avg[n]=v.length?v.reduce((a,b)=>a+b)/v.length:null;}
   const rec={at:new Date().toISOString(),clothing:$('clothing').value,frames:buf.length,angles:round(avg)};
   if(which==='standing')standing=rec;else after=rec;
-  $('calInfo').textContent=which==='standing'?`Standing model saved (${rec.frames} frames, ${rec.clothing}). Now move — joints light up as they work. Sit and let camera B take over.`:`After-scan saved. The Δ column shows the change.`;
+  const eyeMsg=which!=='standing'?'':standEyeFrom(eyes,rec.at);
+  $('calInfo').textContent=which==='standing'?`Standing model saved (${rec.frames} frames, ${rec.clothing}). Now move — joints light up as they work. Sit and let camera B take over.`+eyeMsg:`After-scan saved. The Δ column shows the change.`;
 }
 function exportJSON(){
   const out={schema:'nymbus.twin_capture.v1',exported_at:new Date().toISOString(),
@@ -2009,7 +2031,8 @@ const saved=loadState();
 try{const v=JSON.parse(localStorage.getItem(VIEW_KEY)||'null');if(v&&isFinite(v.yaw)&&isFinite(v.pitch)&&isFinite(v.zoom)){yaw=v.yaw;pitch=clampPitch(v.pitch);VIEW.zoom=clampZoom(v.zoom);}}catch(e){}
 // test hook: mean drawBody time in ms for n frames of the still model (no camera needed)
 window.__view={project:(p,w,h)=>project(p,w,h),state:()=>({yaw,pitch,zoom:VIEW.zoom})};
-window.__posture={hold:postureHold,PHOLD,seatExpire,shadow,driveLegs};   // test hook: posture hysteresis, seat expiry, drive legs
+window.__posture={hold:postureHold,PHOLD,seatExpire,shadow,driveLegs};
+window.__standEye={get:()=>STANDEYE,set:v=>{STANDEYE=v;saveStandEye();},from:standEyeFrom,head:headPosture,FACE,render:renderPosture,KEY:STANDEYE_KEY};   // test hook: standing eye height   // test hook: posture hysteresis, seat expiry, drive legs
 window.__fatigue={step:fatigueStep,FATIGUE,strain,seen:sawPerson,compute:()=>computeStrain(bodyModel())};   // test hook: drive the load x time model
 window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
 window.__laptopTop=laptopTop;   // test hook: laptop prop placement

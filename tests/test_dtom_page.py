@@ -93,7 +93,7 @@ def test_calibration_export_import_roundtrip_and_bad_file_rejected(page_url, tmp
             d.value.save_as(out)
             assert d.value.suggested_filename.startswith("dtom-calibration-")
             data = json.loads(out.read_text())
-            assert data["format"] == "dtom-calibration" and data["version"] == 1
+            assert data["format"] == "dtom-calibration" and data["version"] == 2
             assert "nymbus.token" not in data["keys"]
             page.evaluate("localStorage.clear()")
             page.set_input_files("#calFile", str(out))
@@ -109,7 +109,7 @@ def test_calibration_export_import_roundtrip_and_bad_file_rejected(page_url, tmp
             assert json.loads(got[0])["set"]["massKg"] == "77.7" and json.loads(got[1]) == yaw
             # bad files change nothing
             before = page.evaluate("localStorage.getItem('nymbus.yawoff')")
-            for name, body in {"a.json": "not json", "b.json": json.dumps({"format": "dtom-calibration", "version": 2, "keys": {}}),
+            for name, body in {"a.json": "not json", "b.json": json.dumps({"format": "dtom-calibration", "version": 3, "keys": {}}),
                                "c.json": json.dumps({"format": "dtom-calibration", "version": 1, "keys": {"nymbus.yawoff": "x"}})}.items():
                 f = tmp_path / name
                 f.write_text(body)
@@ -536,3 +536,94 @@ def test_new_minute_carries_version_v1(page_url):
     doc = _fs_run(page_url, "()=>{window.__noSave=true;__minute.flush();return __minute.log[__minute.log.length-1];}")
     assert doc["version"] == "v1"
     assert doc["schema"] == "nymbus.twin_minute.v1" and doc["source"] == "dtom"
+
+
+def _cal_import(page, tmp_path, name, body):
+    import json
+    f = tmp_path / name
+    f.write_text(json.dumps(body))
+    page.set_input_files("#calFile", str(f))
+    page.wait_for_function("/^Import (preview|rejected)/.test(document.getElementById('calInfo').textContent)")
+    return page.inner_text("#calInfo")
+
+
+def test_calibration_v2_carries_standing_eye_height_and_v1_falls_back(page_url, tmp_path):
+    """Bug 12 part B: v2 files carry nymbus.standeye; a v1 file imports without it and clears a stale value."""
+    import json
+    eye = {"B": {"h": 0.42, "at": "2026-11-01T10:00:00Z", "n": 30}}   # synthetic
+    twin = {"v": 3, "savedAt": 1700000000000, "set": {"massKg": "70"}}
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            ctx = browser.new_context(accept_downloads=True)
+            page = ctx.new_page()
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(page_url) else r.abort())
+            page.goto(page_url + "/index.html")
+            page.evaluate("([t,e])=>{window.__noSave=true;localStorage.setItem('nymbus.twin.v1',JSON.stringify(t));"
+                          "localStorage.setItem('nymbus.standeye',JSON.stringify(e));}", [twin, eye])
+            with page.expect_download() as d:
+                page.click("#calExport")
+            out = tmp_path / "cal2.json"
+            d.value.save_as(out)
+            data = json.loads(out.read_text())
+            assert data["version"] == 2 and data["keys"]["nymbus.standeye"] == eye
+            # v2 round trip keeps it
+            page.evaluate("localStorage.clear()")
+            info = _cal_import(page, tmp_path, "v2.json", data)
+            assert "standing eye height camera B" in info
+            page.evaluate("window.__noSave=true")
+            page.click("#calApply")
+            page.wait_for_load_state("load")
+            page.wait_for_timeout(1200)
+            assert page.evaluate("__standEye.get()") == eye
+            # an old v1 file: accepted, no eye height, and the stored one is cleared (also if a v1 file smuggles the key)
+            v1 = {"format": "dtom-calibration", "version": 1, "exported_at": "2026-11-13T09:00:00Z",
+                  "keys": {"nymbus.twin.v1": twin, "nymbus.standeye": {"B": {"h": 9}}}}
+            info = _cal_import(page, tmp_path, "v1.json", v1)
+            assert info.startswith("Import preview") and "standing eye height none" in info
+            page.evaluate("window.__noSave=true")
+            page.click("#calApply")
+            page.wait_for_load_state("load")
+            page.wait_for_timeout(1200)
+            assert page.evaluate("localStorage.getItem('nymbus.standeye')") is None
+            assert page.evaluate("__standEye.get()") == {}
+            # fallback = part A: knees unseen, face seen, no eye height → head says nothing, posture stays '–'
+            got = page.evaluate("""()=>{window.__noSave=true;const S=__standEye;Object.assign(S.FACE,{camKey:'B',cam:{x:0,y:.05,z:.6},t:performance.now()});
+              S.render({'L hip':100,'R hip':100});return [S.head(),document.getElementById('posture').textContent];}""")
+            assert got == [None, "–"]
+            # a bad eye-height value is rejected and changes nothing
+            info = _cal_import(page, tmp_path, "bad.json", {"format": "dtom-calibration", "version": 2,
+                                                            "keys": {"nymbus.standeye": {"B": {"h": "tall"}}}})
+            assert info.startswith("Import rejected") and page.is_hidden("#calApply")
+        finally:
+            browser.close()
+
+
+STAND_EYE_RUN = """()=>{window.__noSave=true;const S=__standEye,F=S.FACE,H=__posture.PHOLD,out=[];
+  const at=(key,y)=>{Object.assign(F,{camKey:key,cam:{x:0,y,z:.6},t:performance.now()});S.render({'L hip':100,'R hip':100});
+    return document.getElementById('posture').textContent;};
+  S.set({B:{h:.40,at:'2026-12-01T09:00:00Z',n:20}});
+  out.push(at('B',.05));                 // eye .35 m below standing height: sitting
+  out.push(at('B',.38));                 // back up at standing height: held for 10 s
+  H.candT-=10001;out.push(at('B',.38));  // ...then standing
+  out.push(at('B',.20));                 // in between (.20 m drop): no head verdict, stays standing
+  out.push(S.head());
+  out.push(at('A',.05),S.head());        // camera A has no eye height: no head verdict
+  F.t=performance.now()-2000;F.camKey='B';out.push(S.head());   // face not seen for 2 s: no head verdict
+  const eyes=Array.from({length:12},(_,i)=>({k:'B',y:.40+(i%3)*.01}));
+  out.push(S.from(eyes,'2026-12-01T10:00:00Z'),S.get().B.h);
+  S.set({});out.push(S.from(eyes.slice(0,3),'x'),Object.keys(S.get()).length);
+  S.set({B:{h:.4,at:'x'}});document.getElementById('resetAlign').click();
+  out.push(Object.keys(S.get()).length,localStorage.getItem(S.KEY));
+  return out;}"""
+
+
+def test_hidden_knees_use_standing_eye_height(page_url):
+    """Bug 12 part B: with the knees unseen, head height in the face camera vs its standing eye height decides."""
+    out = _fs_run(page_url, STAND_EYE_RUN)
+    assert out[0:4] == ["sitting", "sitting", "standing", "standing"]
+    assert out[4] is None
+    assert out[6] is None and out[7] is None
+    assert out[8] == " Standing eye height saved for camera B." and out[9] == 0.41
+    assert out[10].startswith(" Face not seen") and out[11] == 0
+    assert out[12:14] == [0, None]
