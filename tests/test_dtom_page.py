@@ -529,3 +529,10 @@ def test_laptop_prop_stays_in_front_of_the_face(page_url):
         assert r[name]["deckNear"] >= 0.10 - 1e-9, name  # keyboard stops >= 10 cm in front of the eye
         assert abs(r[name]["dy"]) < 1e-9, name  # height as measured
     assert r["normal"]["moved"] < 1e-9 and abs(r["normal"]["top"] - 0.55) < 1e-9  # a real distance is not touched
+
+
+def test_new_minute_carries_version_v1(page_url):
+    """The minute log's version value is v1 (fatigue presence guard, sit/stand hold, drive legs reset, seat expiry)."""
+    doc = _fs_run(page_url, "()=>{window.__noSave=true;__minute.flush();return __minute.log[__minute.log.length-1];}")
+    assert doc["version"] == "v1"
+    assert doc["schema"] == "nymbus.twin_minute.v1" and doc["source"] == "dtom"
