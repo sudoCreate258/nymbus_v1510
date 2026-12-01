@@ -327,7 +327,7 @@ function trackFace(c,now){
       looking:Object.fromEntries(Object.entries(FACE.share).map(([k,v])=>[k,Math.round(100*v/tot)])),head_pitch:Math.round(FACE.pitch),head_roll:Math.round(FACE.roll),
       screens:Object.fromEntries(Object.entries(FACE.scr).map(([k,v])=>[k,Math.round(100*v/tot)]))});
     FACE.share={screen:0,down:0,away:0};FACE.scr={};FACE.minStart=t;}
-  FACE.t=performance.now();
+  FACE.t=performance.now();sawPerson(FACE.t);
 }
 function faceNotes(){
   const n=[],fresh=performance.now()-FACE.t<1000;if(!fresh)return n;
@@ -351,7 +351,16 @@ setInterval(()=>{const el=$('faceState');if(!el)return;const fresh=performance.n
 // Sustained static load above ~10% of max is where fatigue builds; this is an estimate, not a measurement of the muscle.
 let lastFused={},recBuf=null,lastViews=[];const poseSamples=[];
 const MVC={neck:35,back:220,shL:55,shR:55};
+// fatigue (load x time) settings in one place. BUILD_RATE: share of the endurance-time rate ET(s) = 14.86 * f^-1.83
+// (f = fraction of max); 0.5 = half speed, because the load itself is an estimate. Halving it is a one-line change here,
+// and steering says when (.kiro/steering/rules.md, "Fatigue build rate").
+const FATIGUE={BUILD_RATE:.5,REST_LOAD:.05,RECOVER_S:240,CAP:1.5};
+// one step: above REST_LOAD fatigue builds toward the 'take a break' point (1 = 100%); at or below it, it recovers
+function fatigueStep(fat,f,dt){
+  if(f>FATIGUE.REST_LOAD)return Math.min(FATIGUE.CAP,fat+dt*FATIGUE.BUILD_RATE/(14.86*Math.pow(f,-1.83)));
+  return fat*Math.exp(-dt/FATIGUE.RECOVER_S);}
 const strain={pct:{neck:0,back:0,shL:0,shR:0},nm:{},dose:{neck:0,back:0,shL:0,shR:0},fat:{neck:0,back:0,shL:0,shR:0},last:0,sitStart:0,standT:0,posStart:Date.now(),prevM:null};
+function sawPerson(t){strain.seenT=Math.max(strain.seenT||0,t??performance.now());}   // any camera found a body or a face
 function computeStrain(M){
   const kg=parseFloat($('massKg').value)||98,G=9.81,fwd=M.fwd||{x:0,y:0,z:-1},now=performance.now();
   const ahead=(q,o)=>{const v=v3(q,o);return v.x*fwd.x+v.z*fwd.z;},flat=(q,o)=>Math.hypot(q.x-o.x,q.z-o.z);
@@ -375,10 +384,15 @@ function computeStrain(M){
   const tv=v3(sh,hp),lean=deg(Math.atan2(Math.max(0,tv.x*fwd.x+tv.z*fwd.z),-tv.y));
   strain.metric={neck:Math.max(0,(ahead(headC,sh)-.03)*100),back:lean,shL:flat(M[15],M[11])*100,shR:flat(M[16],M[12])*100};
   updateFocus();
-  const dt=strain.last?Math.min(.5,(now-strain.last)/1000):0;strain.last=now;
+  const gap=strain.last?(now-strain.last)/1000:0,dt=Math.min(.5,gap);
+  // a gap in the body pose: time when NO camera saw a person (no pose, no face, no phone) counts as rest (a break);
+  // while any camera still saw you (e.g. only your face) the load is unknown, so fatigue holds: no build, no decay
+  if(gap>.5){const unseen=(now-Math.max(strain.last,strain.seenT||0))/1000-.5;
+    for(const k of Object.keys(MVC)){if(unseen>0)strain.fat[k]=fatigueStep(strain.fat[k],0,unseen);strain.pct[k]=0;}}
+  strain.last=now;
   for(const k of Object.keys(MVC)){const pc=100*strain.nm[k]/MVC[k];strain.pct[k]=strain.pct[k]*.9+pc*.1;if(strain.pct[k]>10)strain.dose[k]+=dt;
-    // endurance time for a held load: power law ET(s) = 14.86 * f^-1.83 (f = fraction of max); halved rate here: ~35 min at 10%, ~9 min at 20% to the 'take a break' point
-    const f=strain.pct[k]/100;if(f>.05)strain.fat[k]=Math.min(1.5,strain.fat[k]+dt/(2*14.86*Math.pow(f,-1.83)));   /* x2: the load itself is an estimate, so err on the slow side */else strain.fat[k]*=Math.exp(-dt/240);}
+    // at BUILD_RATE .5: ~35 min at 10%, ~9 min at 20% to the 'take a break' point
+    strain.fat[k]=fatigueStep(strain.fat[k],strain.pct[k]/100,dt);}
   try{reliefStep(M,fwd,dt);}catch(e){}
   // how long you've held roughly this position
   if(strain.prevM){let mv=0;for(const i of [0,11,12,13,14,15,16,23,24])if(M[i]&&strain.prevM[i])mv+=d3(M[i],strain.prevM[i]);
@@ -948,7 +962,7 @@ async function phoneInfo(){if(DEMO)return;try{const r=await fetch('/api/info',{c
 if(!DEMO)setInterval(phoneInfo,2000);phoneInfo();
 try{if(DEMO)throw 0;const es=new EventSource('/api/stream');es.onmessage=e=>{const d=JSON.parse(e.data);
   const all=d.phones||(d.world?{C:d}:{});for(const [k,p] of Object.entries(all)){if(!p||!p.world||!p.img)continue;
-    const P=phoneCam(k);P.d={t:performance.now(),world:p.world.map(([x,y,z])=>({x,y,z})),img:p.img.map(([x,y,z,v])=>({x,y,z,visibility:v}))};
+    const P=phoneCam(k);sawPerson();P.d={t:performance.now(),world:p.world.map(([x,y,z])=>({x,y,z})),img:p.img.map(([x,y,z,v])=>({x,y,z,visibility:v}))};
     netSample(k,p);}};}catch(e){}
 // ---- network study (P1): per phone camera, delay from capture on the device to arrival in this page, delivery rate, losses ----
 const NET={},MINLOG=[];
@@ -981,7 +995,7 @@ function loopBody(){
     if(c.off||!c.video.videoWidth)continue;
     if(now!==c.lastTs){c.lastTs=now;const cr=cropFor(c);const r=c.lm.detectForVideo(c.cv,now);
       if(r?.landmarks)r.landmarks=r.landmarks.map(lm=>lm.map(q=>({...q,visibility:edgeSeen(q),x:(cr.sx+q.x*cr.cw)/cr.W,y:(cr.sy+q.y*cr.ch)/cr.H})));   // a joint outside the picture is a guess: it counts as unseen, so each camera adds only what it really sees
-      c.res=r;followUpdate(c,r);trackJitter(c,r);
+      c.res=r;if(r?.landmarks?.length)sawPerson(now);followUpdate(c,r);trackJitter(c,r);
       if(frame%10===(c.key==='A'?0:5))detectObjects(c,now);
       if(c.key===faceCamKey()&&frame%2===1)trackFace(c,now);}
     showZoom(c);
@@ -1993,6 +2007,7 @@ try{const v=JSON.parse(localStorage.getItem(VIEW_KEY)||'null');if(v&&isFinite(v.
 // test hook: mean drawBody time in ms for n frames of the still model (no camera needed)
 window.__view={project:(p,w,h)=>project(p,w,h),state:()=>({yaw,pitch,zoom:VIEW.zoom})};
 window.__posture={hold:postureHold,PHOLD,seatExpire,shadow,driveLegs};   // test hook: posture hysteresis, seat expiry, drive legs
+window.__fatigue={step:fatigueStep,FATIGUE,strain,seen:sawPerson,compute:()=>computeStrain(bodyModel())};   // test hook: drive the load x time model
 window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
 window.__laptopTop=laptopTop;   // test hook: laptop prop placement
 window.__benchDraw=n=>{const t=performance.now();for(let i=0;i<n;i++)drawBody();return (performance.now()-t)/n;};
