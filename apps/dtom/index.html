@@ -1310,6 +1310,13 @@ function groundShadow(M,w,h){const f=[27,28,31,32].map(i=>M[i]).filter(Boolean);
   const c={x:f.reduce((a,p)=>a+p.x,0)/f.length,y:1.0,z:f.reduce((a,p)=>a+p.z,0)/f.length},P=project(c,w,h),r=.38*h*.42*viewScale*FRAME.z*P[3];
   const ry=Math.max(.12,Math.abs(Math.sin(pitch)))*r;g.save();g.translate(P[0],P[1]);g.scale(1,ry/r);
   const gr=g.createRadialGradient(0,0,r*.1,0,0,r);gr.addColorStop(0,'rgba(0,0,0,.5)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.beginPath();g.arc(0,0,r,0,7);g.fill();g.restore();}
+// the laptop screen's top edge = its camera, measured from your face. A raised or close laptop makes that distance come out
+// short and the prop landed on the head (bug 14): keep the screen >= LAPTOP_MIN_M in front of the eye along the way you face
+// (height and side offset as measured), and keep the keyboard's near edge >= 10 cm in front of the eye.
+const LAPTOP_MIN_M=.25;
+function laptopTop(eye,cam,fwd){const fl=Math.hypot(fwd.x,fwd.z)||1,fx=fwd.x/fl,fz=fwd.z/fl,ahead=cam.x*fx+cam.z*fz,push=Math.max(0,LAPTOP_MIN_M+.05-ahead);   /* the screen tilts 5 cm back toward you below its top */
+  const T={x:eye.x+cam.x+fx*push,y:eye.y+cam.y,z:eye.z+cam.z+fz*push};
+  return {T,ahead:ahead+push,deck:Math.max(.06,Math.min(.27,ahead+push-.10))};}
 function drawBody(pose,opt={}){
   const w=twin.width,h=twin.height;g.clearRect(0,0,w,h);
   if(pose&&!scan.active&&!scan.waiting)frameFit(pose,w,h,true);else frameNeutral();
@@ -1519,7 +1526,7 @@ function drawProps(M,w,h){
   const standDesk=act==='standdesk';
   const typing=((M.seated||standDesk)&&!live('phone')&&ahead(wr.L)>reach&&ahead(wr.R)>reach&&overLap(wr.L)&&overLap(wr.R)&&d3(wr.L,wr.R)<.7)||(live('laptop')&&!seenObj.laptop.hand)||(live('desk')&&seenObj.desk.label==='keyboard');
   const realCam=faceLive&&FACE.cam&&FACE.camKey==='B';   // the laptop camera sits on top of the screen: we know where the screen is
-  const camTop=realCam?{x:eye.x+FACE.cam.x,y:eye.y+FACE.cam.y,z:eye.z+FACE.cam.z}:null;
+  const LT=realCam?laptopTop(eye,FACE.cam,fwd):null,camTop=LT&&LT.T;
   const deskOn=((M.seated||standDesk)&&$('propDesk').checked)||live('desk')||typing||(realCam&&(M.seated||standDesk));
   if(deskOn){
     deskY=realCam?camTop.y+.23:typing?Math.max(wr.L.y,wr.R.y)+.03:Math.min(hip.y-.15,Math.max(M[13].y,M[14].y)+.03);   // under your hands while typing
@@ -1528,7 +1535,7 @@ function drawProps(M,w,h){
     if(realCam&&$('propDesk').checked){                          // real laptop: screen top at the measured camera position
       const T=camTop,S=(a,b,c)=>({x:T.x+side.x*a-fwd.x*c,y:T.y+b,z:T.z+side.z*a-fwd.z*c});
       poly([S(-.17,0,0),S(.17,0,0),S(.17,.22,.05),S(-.17,.22,.05)],'rgba(180,200,220,.9)','rgba(108,196,255,.28)');
-      poly([S(-.17,.22,.05),S(.17,.22,.05),S(.17,.22,.27),S(-.17,.22,.27)],'rgba(180,200,220,.8)','rgba(50,60,70,.6)');
+      poly([S(-.17,.22,.05),S(.17,.22,.05),S(.17,.22,LT.deck),S(-.17,.22,LT.deck)],'rgba(180,200,220,.8)','rgba(50,60,70,.6)');
       const sc=S(0,.11,.025);
       if(FACE.screen==='laptop'||(typing&&!FACE.screen)){using.push('laptop');gaze(eye,sc,'laptop screen',20);}else out.push(['laptop (not looking at it)','rgba(238,243,238,.55)']);}
     else if(typing&&($('propDesk').checked||live('laptop'))){    // no face lock: laptop sits under your hands, screen just beyond them
@@ -1971,6 +1978,7 @@ try{const v=JSON.parse(localStorage.getItem(VIEW_KEY)||'null');if(v&&isFinite(v.
 // test hook: mean drawBody time in ms for n frames of the still model (no camera needed)
 window.__view={project:(p,w,h)=>project(p,w,h),state:()=>({yaw,pitch,zoom:VIEW.zoom})};
 window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
+window.__laptopTop=laptopTop;   // test hook: laptop prop placement
 window.__benchDraw=n=>{const t=performance.now();for(let i=0;i<n;i++)drawBody();return (performance.now()-t)/n;};
 $('recPose').onclick=recordPose;
 try{if(localStorage.getItem('nymbus.token'))$('nymbusToken').placeholder='token saved ✓ (paste to replace)';}catch(e){}
