@@ -795,9 +795,11 @@ function tickMinute(){
 }
 let nyQueue=(()=>{try{return JSON.parse(localStorage.getItem('nymbus.queue')||'[]');}catch(e){return [];}})(),nySent=0,nyBusy=false,nyLast='';
 const saveQueue=()=>{try{localStorage.setItem('nymbus.queue',JSON.stringify(nyQueue));}catch(e){}};
+// minute log version: v1 = fatigue rests only while no camera sees you, 10 s sit/stand hold, drive-mode legs reset, seat marker expiry (value only; schema unchanged)
+const MINUTE_VERSION='v1';
 function flushMinute(){
   const M=MINUTE,r=v=>v==null?null:Math.round(v*10)/10,lookT=M.look.screen+M.look.down+M.look.away,fs=M.faceN>0;
-  const doc={schema:'nymbus.twin_minute.v1',t_start:M.start.toISOString(),t_end:new Date(Date.now()).toISOString(),source:'dtom',version:'v0',
+  const doc={schema:'nymbus.twin_minute.v1',t_start:M.start.toISOString(),t_end:new Date(Date.now()).toISOString(),source:'dtom',version:MINUTE_VERSION,
     cameras:[...M.cams],side_view_pct:M.frames?Math.round(100*M.sideFrames/M.frames):null,
     posture:{sitting_s:Math.round(M.sit),standing_s:Math.round(M.stand)},
     load_pct_avg:Object.fromEntries(REG.map(k=>[k,M.n[k]?r(M.sum[k]/M.n[k]):null])),
@@ -966,6 +968,7 @@ try{if(DEMO)throw 0;const es=new EventSource('/api/stream');es.onmessage=e=>{con
     netSample(k,p);}};}catch(e){}
 // ---- network study (P1): per phone camera, delay from capture on the device to arrival in this page, delivery rate, losses ----
 const NET={},MINLOG=[];
+window.__minute={flush:()=>{if(!MINUTE.start)resetMinute();flushMinute();},log:MINLOG};   // test hook: close the current minute (opening one if no camera has run) and read the log
 function netSample(k,p){if(p.seq==null||p.t_cap==null)return;const N=NET[k]||(NET[k]={lat:[],srv:[],seqs:0,gaps:0,lastSeq:null,t0:Date.now(),n:0,min:{lat:[],gaps:0,n:0},log:[]});
   if(N.lastSeq===p.seq)return;                                  // same message re-sent by the stream: count once
   if(N.lastSeq!=null&&p.seq>N.lastSeq+1){N.gaps+=p.seq-N.lastSeq-1;N.min.gaps+=p.seq-N.lastSeq-1;}
