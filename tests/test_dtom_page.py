@@ -400,6 +400,36 @@ def test_marked_monitors_persist_show_and_clear(page_url):
             browser.close()
 
 
+SMALL_FIXES = """()=>{window.__noSave=true;const S=__small,out={};
+  // bug 13: a fresh low-back state reads in seconds, never 'for 0 min'
+  S.LOWER.lumbar.state='rounded';S.LOWER.lumbar.s=20;out.lumbar20=S.lowerLine().map(l=>l[0]).join(' | ');
+  S.LOWER.lumbar.s=180;out.lumbar180=S.lowerLine().map(l=>l[0]).join(' | ');S.LOWER.lumbar.state='';
+  // bug 1: calves unseen, or capped at 100%
+  S.LOWER.pct.calf=null;out.calfNull=S.lowerLineBase()[0][0];S.LOWER.pct.calf=1500;out.calfBig=S.lowerLineBase()[0][0];
+  // bug 2: 'zoomed in' only when the crop really is zoomed
+  const k=Object.keys(S.REGION)[0];S.FOCUS.region=k;S.FOCUS.cam='A';S.strain.metric={[k]:0};S.CAMS[0].zs={cx:0,cy:0,z:1,auto:1,miss:0};
+  out.zoom1=S.focusLines()[0][0];S.CAMS[0].zs.z=2;out.zoom2=S.focusLines()[0][0];S.FOCUS.region=null;
+  // bug 6: off by default; with it on, covers go the moment the camera stops seeing your torso
+  const cb=document.getElementById('blurOthers');out.coverDefault=cb.checked;cb.checked=true;
+  const pt=(x,y)=>({x,y,z:0,visibility:.9}),me=Array.from({length:33},()=>pt(.5,.3));
+  me[11]=pt(.45,.3);me[12]=pt(.55,.3);me[23]=pt(.46,.55);me[24]=pt(.54,.55);me[25]=pt(.46,.75);me[26]=pt(.54,.75);
+  const c=S.CAMS[0],box=[.0,.2,.2,.9];
+  c.res={landmarks:[me]};c.others={t:performance.now(),boxes:[box]};out.trustedCovers=S.coverBoxes(c).length;
+  c.res={landmarks:[]};out.lostCovers=S.coverBoxes(c).length;out.othersAfterLost=c.others;
+  cb.checked=false;return out;}"""
+
+
+def test_small_text_and_cover_fixes(page_url):
+    r = _fs_run(page_url, SMALL_FIXES)
+    assert "for 20 s" in r["lumbar20"] and "0 min" not in r["lumbar20"]  # bug 13
+    assert "for 3 min" in r["lumbar180"]
+    assert "calves unseen" in r["calfNull"]  # bug 1
+    assert "calves 100%" in r["calfBig"] and "999" not in r["calfBig"]
+    assert "zoomed in" not in r["zoom1"] and r["zoom2"].endswith("camera A zoomed in")  # bug 2
+    assert r["coverDefault"] is False  # bug 6: cover off by default
+    assert r["trustedCovers"] == 1 and r["lostCovers"] == 0 and r["othersAfterLost"] is None
+
+
 LAPTOP = """()=>{const f=__laptopTop,eye={x:0,y:-.6,z:0},out={};
   const near=(r,fwd)=>{const l=Math.hypot(fwd.x,fwd.z);return (r.T.x-eye.x)*fwd.x/l+(r.T.z-eye.z)*fwd.z/l;};
   for(const [name,cam,fwd] of [['close',{x:0,y:.05,z:-.08},{x:0,y:0,z:-1}],     // raised laptop, distance read short
