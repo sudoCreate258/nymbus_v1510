@@ -351,6 +351,14 @@ setInterval(()=>{const el=$('faceState');if(!el)return;const fresh=performance.n
 // Sustained static load above ~10% of max is where fatigue builds; this is an estimate, not a measurement of the muscle.
 let lastFused={},recBuf=null,lastViews=[];const poseSamples=[];
 const MVC={neck:35,back:220,shL:55,shR:55};
+// fatigue (load x time) settings in one place. BUILD_RATE: share of the endurance-time rate ET(s) = 14.86 * f^-1.83
+// (f = fraction of max); 0.5 = half speed, because the load itself is an estimate. Halving it is a one-line change here,
+// and steering says when (.kiro/steering/rules.md, "Fatigue build rate").
+const FATIGUE={BUILD_RATE:.5,REST_LOAD:.05,RECOVER_S:240,CAP:1.5};
+// one step: above REST_LOAD fatigue builds toward the 'take a break' point (1 = 100%); at or below it, it recovers
+function fatigueStep(fat,f,dt){
+  if(f>FATIGUE.REST_LOAD)return Math.min(FATIGUE.CAP,fat+dt*FATIGUE.BUILD_RATE/(14.86*Math.pow(f,-1.83)));
+  return fat*Math.exp(-dt/FATIGUE.RECOVER_S);}
 const strain={pct:{neck:0,back:0,shL:0,shR:0},nm:{},dose:{neck:0,back:0,shL:0,shR:0},fat:{neck:0,back:0,shL:0,shR:0},last:0,sitStart:0,standT:0,posStart:Date.now(),prevM:null};
 function computeStrain(M){
   const kg=parseFloat($('massKg').value)||98,G=9.81,fwd=M.fwd||{x:0,y:0,z:-1},now=performance.now();
@@ -375,10 +383,12 @@ function computeStrain(M){
   const tv=v3(sh,hp),lean=deg(Math.atan2(Math.max(0,tv.x*fwd.x+tv.z*fwd.z),-tv.y));
   strain.metric={neck:Math.max(0,(ahead(headC,sh)-.03)*100),back:lean,shL:flat(M[15],M[11])*100,shR:flat(M[16],M[12])*100};
   updateFocus();
-  const dt=strain.last?Math.min(.5,(now-strain.last)/1000):0;strain.last=now;
+  const gap=strain.last?(now-strain.last)/1000:0,dt=Math.min(.5,gap);strain.last=now;
+  // away from the cameras (a break) nothing was measured, but nothing was held either: that time counts as rest
+  if(gap>.5)for(const k of Object.keys(MVC)){strain.fat[k]=fatigueStep(strain.fat[k],0,gap-.5);strain.pct[k]=0;}
   for(const k of Object.keys(MVC)){const pc=100*strain.nm[k]/MVC[k];strain.pct[k]=strain.pct[k]*.9+pc*.1;if(strain.pct[k]>10)strain.dose[k]+=dt;
-    // endurance time for a held load: power law ET(s) = 14.86 * f^-1.83 (f = fraction of max); halved rate here: ~35 min at 10%, ~9 min at 20% to the 'take a break' point
-    const f=strain.pct[k]/100;if(f>.05)strain.fat[k]=Math.min(1.5,strain.fat[k]+dt/(2*14.86*Math.pow(f,-1.83)));   /* x2: the load itself is an estimate, so err on the slow side */else strain.fat[k]*=Math.exp(-dt/240);}
+    // at BUILD_RATE .5: ~35 min at 10%, ~9 min at 20% to the 'take a break' point
+    strain.fat[k]=fatigueStep(strain.fat[k],strain.pct[k]/100,dt);}
   try{reliefStep(M,fwd,dt);}catch(e){}
   // how long you've held roughly this position
   if(strain.prevM){let mv=0;for(const i of [0,11,12,13,14,15,16,23,24])if(M[i]&&strain.prevM[i])mv+=d3(M[i],strain.prevM[i]);
@@ -1962,6 +1972,7 @@ const saved=loadState();
 try{const v=JSON.parse(localStorage.getItem(VIEW_KEY)||'null');if(v&&isFinite(v.yaw)&&isFinite(v.pitch)&&isFinite(v.zoom)){yaw=v.yaw;pitch=clampPitch(v.pitch);VIEW.zoom=clampZoom(v.zoom);}}catch(e){}
 // test hook: mean drawBody time in ms for n frames of the still model (no camera needed)
 window.__view={project:(p,w,h)=>project(p,w,h),state:()=>({yaw,pitch,zoom:VIEW.zoom})};
+window.__fatigue={step:fatigueStep,FATIGUE,strain,compute:()=>computeStrain(bodyModel())};   // test hook: drive the load x time model
 window.__benchDraw=n=>{const t=performance.now();for(let i=0;i<n;i++)drawBody();return (performance.now()-t)/n;};
 $('recPose').onclick=recordPose;
 try{if(localStorage.getItem('nymbus.token'))$('nymbusToken').placeholder='token saved ✓ (paste to replace)';}catch(e){}
