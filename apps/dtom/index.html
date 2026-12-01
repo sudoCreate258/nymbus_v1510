@@ -188,7 +188,7 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
     <div class="row" style="margin-top:10px">
       <input id="note" placeholder="Note (e.g. left hamstring tight after desk day)" style="flex:1">
     </div>
-    <div class="row"><button id="exportBtn">Export session JSON</button><span class="muted" id="count">0 samples</span> <label class="muted"><input type="checkbox" id="blurOthers" checked> cover other people in the camera previews</label> <button id="forgetAll" title="removes everything dtom keeps in this browser: scan, settings, calibration, queue, token">Delete my dtom data (this browser)</button></div>
+    <div class="row"><button id="exportBtn">Export session JSON</button><span class="muted" id="count">0 samples</span> <label class="muted"><input type="checkbox" id="blurOthers"> cover other people in the camera previews</label> <button id="forgetAll" title="removes everything dtom keeps in this browser: scan, settings, calibration, queue, token">Delete my dtom data (this browser)</button></div>
 
     <details><summary>Camera won't start?</summary>
       <ol class="muted">
@@ -428,10 +428,11 @@ function lowerStep(M,dt,seated,standing){
   if(st)L.m[st+'_s']=(L.m[st+'_s']||0)+dt;
   L.pct.lumbar=st?100*L.lumbar.s/300:0;                                                       // held 5 min: act
 }
-function lowerLine(){const lu=LOWER.lumbar,pre=lu.state?[[`low back ${lu.state==='slumped'?'slumped (hips slid forward, back rounding)':'rounded forward over the hips'} for ${Math.round(lu.s/60)} min — ${lu.state==='slumped'?'slide hips back to the backrest, sit tall':'sit back, bring the work closer'}`,lu.s>=300?'rgba(255,110,100,.95)':'rgba(255,179,71,.95)']]:[];
+const dur=sec=>sec<60?`${Math.round(sec)} s`:`${Math.round(sec/60)} min`;   // never 'for 0 min' (bug 13)
+function lowerLine(){const lu=LOWER.lumbar,pre=lu.state?[[`low back ${lu.state==='slumped'?'slumped (hips slid forward, back rounding)':'rounded forward over the hips'} for ${dur(lu.s)} — ${lu.state==='slumped'?'slide hips back to the backrest, sit tall':'sit back, bring the work closer'}`,lu.s>=300?'rgba(255,110,100,.95)':'rgba(255,179,71,.95)']]:[];
   return [...pre,...lowerLineBase()];}
-function lowerLineBase(){const p=LOWER.pct,fm=v=>v==null?'–':Math.min(999,Math.round(v))+'%',mx=Math.max(p.hipflex,p.calf||0,p.knee,p.hang,p.ham);
-  const out=[[`lower body (time in position, % of limit): hip flexors ${fm(p.hipflex)} · calves ${fm(p.calf)} · hamstrings ${fm(p.ham)} · knees locked ${fm(p.knee)} · hip hang ${fm(p.hang)}`,mx>=100?'rgba(255,110,100,.95)':mx>=60?'rgba(255,179,71,.95)':'rgba(126,217,87,.9)']];
+function lowerLineBase(){const p=LOWER.pct,fm=v=>v==null?'–':Math.min(999,Math.round(v))+'%',calfTxt=p.calf==null?'unseen':Math.min(100,Math.round(p.calf))+'%',mx=Math.max(p.hipflex,p.calf||0,p.knee,p.hang,p.ham);
+  const out=[[`lower body (time in position, % of limit): hip flexors ${fm(p.hipflex)} · calves ${calfTxt} · hamstrings ${fm(p.ham)} · knees locked ${fm(p.knee)} · hip hang ${fm(p.hang)}`,mx>=100?'rgba(255,110,100,.95)':mx>=60?'rgba(255,179,71,.95)':'rgba(126,217,87,.9)']];
   if(p.calf>=100)out.push(['calves have not moved in 30 min — ankle circles or a short walk (circulation)','rgba(255,110,100,.95)']);
   if(p.knee>=100)out.push(['knees locked while standing — soften them slightly and shift your weight','rgba(255,110,100,.95)']);
   if(p.hang>=100)out.push(['hanging on one hip — weight even on both feet','rgba(255,110,100,.95)']);
@@ -468,7 +469,8 @@ function focusLines(){
   const k=FOCUS.region,R=REGION[k],m=strain.metric[k];
   if(R.good(m)){if(!FOCUS.goodSince)FOCUS.goodSince=Date.now();}else FOCUS.goodSince=0;
   const held=FOCUS.goodSince?(Date.now()-FOCUS.goodSince)/1000:0;
-  const lines=[[`focus: ${R.name} — camera ${FOCUS.cam} zoomed in`,'rgba(108,196,255,.95)']];
+  const zc=CAMS.find(c=>c.key===FOCUS.cam),zoomed=(zc?.zs?.z||1)>1.05;   // from the camera's actual crop, not the focus wish (bug 2)
+  const lines=[[`focus: ${R.name} — camera ${FOCUS.cam}${zoomed?' zoomed in':''}`,'rgba(108,196,255,.95)']];
   lines.push(R.good(m)?[`✓ good — hold it (${held.toFixed(0)} s)`,'rgba(126,217,87,.95)']:[`→ ${R.fix(m)} (aim ${R.goal})`,'rgba(255,230,140,.95)']);
   return lines;
 }
@@ -837,6 +839,12 @@ const OBJ_KIND={'cell phone':'phone',laptop:'laptop',keyboard:'desk',mouse:'desk
   bowl:'food',sandwich:'food',banana:'food',apple:'food',orange:'food',pizza:'food',donut:'food',cake:'food','hot dog':'food',broccoli:'food',carrot:'food',book:'tablet'};
 const seenObj={};const live=k=>seenObj[k]&&performance.now()-seenObj[k].t<4000;
 // a skeleton the model invented (e.g. a camera that sees only your legs and fits a whole body onto them): shoulders must sit well above hips
+// only a camera that clearly sees your torso may decide who is 'not you' (and keep covering them)
+function bigPose(c){return c.res?.landmarks?.length?c.res.landmarks.reduce((a,b)=>bodySize(b)>bodySize(a)?b:a):null;}
+function camTrusted(lm){return !!lm&&[11,12,23,24].every(i=>(lm[i].visibility??0)>.6)&&plausible(lm);}
+function coverBoxes(c){if(!$('blurOthers')?.checked||!c.others)return [];
+  if(!camTrusted(bigPose(c))){c.others=null;c.othersCand=c.othersCand2=null;return [];}   // lost you: drop the covers now (bug 6)
+  return performance.now()-c.others.t<3000?c.others.boxes:[];}
 function plausible(lm){const sh=(lm[11].y+lm[12].y)/2,hp=(lm[23].y+lm[24].y)/2,kn=(lm[25].y+lm[26].y)/2;
   const torso=hp-sh,thigh=Math.abs(kn-hp);return torso>.08&&torso>.6*thigh;}
 function detectObjects(c,now){
@@ -860,7 +868,7 @@ function detectObjects(c,now){
   const area=([a,b2,cc,d2])=>(cc-a)*(d2-b2),meBox=people.filter(isMe).sort((p,q)=>area(q)-area(p))[0],biggest=[...people].sort((p,q)=>area(q)-area(p))[0];
   const iou=(p,q)=>{const ix=Math.max(0,Math.min(p[2],q[2])-Math.max(p[0],q[0])),iy=Math.max(0,Math.min(p[3],q[3])-Math.max(p[1],q[1])),I=ix*iy;return I/((area(p)+area(q)-I)||1);};
   const inside=(p,q)=>{const ix=Math.max(0,Math.min(p[2],q[2])-Math.max(p[0],q[0])),iy=Math.max(0,Math.min(p[3],q[3])-Math.max(p[1],q[1]));return ix*iy/(area(p)||1);};   // share of p that lies inside q
-  const trusted=lm&&[11,12,23,24].every(i=>(lm[i].visibility??0)>.6)&&plausible(lm);   // only a camera that clearly sees your torso may decide who is 'not you'
+  const trusted=camTrusted(lm);   // only a camera that clearly sees your torso may decide who is 'not you'
   const cand=!trusted||mine.length<3?[]:people.filter(p=>p!==meBox&&p!==biggest&&!isMe(p)&&!(meBox&&iou(p,meBox)>.25)&&!(biggest&&inside(p,biggest)>.5));   // a box mostly inside the biggest one is part of you (a leg, an arm)   // the biggest box is never covered: you are nearest the camera   // a box sharing much of yours is part of you (arm, leg), not someone else
   const prev=c.othersCand||[],prev2=c.othersCand2||[];c.othersCand2=prev;c.othersCand=cand;
   c.others={t:performance.now(),boxes:cand.filter(p=>prev.some(q=>iou(p,q)>.3)&&prev2.some(q=>iou(p,q)>.3))};   // three detection passes in a row (~3 s)   // cover only someone seen in two detection passes in a row (no flicker on furniture or posters)
@@ -1316,6 +1324,13 @@ function groundShadow(M,w,h){const f=[27,28,31,32].map(i=>M[i]).filter(Boolean);
   const c={x:f.reduce((a,p)=>a+p.x,0)/f.length,y:1.0,z:f.reduce((a,p)=>a+p.z,0)/f.length},P=project(c,w,h),r=.38*h*.42*viewScale*FRAME.z*P[3];
   const ry=Math.max(.12,Math.abs(Math.sin(pitch)))*r;g.save();g.translate(P[0],P[1]);g.scale(1,ry/r);
   const gr=g.createRadialGradient(0,0,r*.1,0,0,r);gr.addColorStop(0,'rgba(0,0,0,.5)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.beginPath();g.arc(0,0,r,0,7);g.fill();g.restore();}
+// the laptop screen's top edge = its camera, measured from your face. A raised or close laptop makes that distance come out
+// short and the prop landed on the head (bug 14): keep the screen >= LAPTOP_MIN_M in front of the eye along the way you face
+// (height and side offset as measured), and keep the keyboard's near edge >= 10 cm in front of the eye.
+const LAPTOP_MIN_M=.25;
+function laptopTop(eye,cam,fwd){const fl=Math.hypot(fwd.x,fwd.z)||1,fx=fwd.x/fl,fz=fwd.z/fl,ahead=cam.x*fx+cam.z*fz,push=Math.max(0,LAPTOP_MIN_M+.05-ahead);   /* the screen tilts 5 cm back toward you below its top */
+  const T={x:eye.x+cam.x+fx*push,y:eye.y+cam.y,z:eye.z+cam.z+fz*push};
+  return {T,ahead:ahead+push,deck:Math.max(.06,Math.min(.27,ahead+push-.10))};}
 function drawBody(pose,opt={}){
   const w=twin.width,h=twin.height;g.clearRect(0,0,w,h);
   if(pose&&!scan.active&&!scan.waiting)frameFit(pose,w,h,true);else frameNeutral();
@@ -1525,7 +1540,7 @@ function drawProps(M,w,h){
   const standDesk=act==='standdesk';
   const typing=((M.seated||standDesk)&&!live('phone')&&ahead(wr.L)>reach&&ahead(wr.R)>reach&&overLap(wr.L)&&overLap(wr.R)&&d3(wr.L,wr.R)<.7)||(live('laptop')&&!seenObj.laptop.hand)||(live('desk')&&seenObj.desk.label==='keyboard');
   const realCam=faceLive&&FACE.cam&&FACE.camKey==='B';   // the laptop camera sits on top of the screen: we know where the screen is
-  const camTop=realCam?{x:eye.x+FACE.cam.x,y:eye.y+FACE.cam.y,z:eye.z+FACE.cam.z}:null;
+  const LT=realCam?laptopTop(eye,FACE.cam,fwd):null,camTop=LT&&LT.T;
   const deskOn=((M.seated||standDesk)&&$('propDesk').checked)||live('desk')||typing||(realCam&&(M.seated||standDesk));
   if(deskOn){
     deskY=realCam?camTop.y+.23:typing?Math.max(wr.L.y,wr.R.y)+.03:Math.min(hip.y-.15,Math.max(M[13].y,M[14].y)+.03);   // under your hands while typing
@@ -1534,7 +1549,7 @@ function drawProps(M,w,h){
     if(realCam&&$('propDesk').checked){                          // real laptop: screen top at the measured camera position
       const T=camTop,S=(a,b,c)=>({x:T.x+side.x*a-fwd.x*c,y:T.y+b,z:T.z+side.z*a-fwd.z*c});
       poly([S(-.17,0,0),S(.17,0,0),S(.17,.22,.05),S(-.17,.22,.05)],'rgba(180,200,220,.9)','rgba(108,196,255,.28)');
-      poly([S(-.17,.22,.05),S(.17,.22,.05),S(.17,.22,.27),S(-.17,.22,.27)],'rgba(180,200,220,.8)','rgba(50,60,70,.6)');
+      poly([S(-.17,.22,.05),S(.17,.22,.05),S(.17,.22,LT.deck),S(-.17,.22,LT.deck)],'rgba(180,200,220,.8)','rgba(50,60,70,.6)');
       const sc=S(0,.11,.025);
       if(FACE.screen==='laptop'||(typing&&!FACE.screen)){using.push('laptop');gaze(eye,sc,'laptop screen',20);}else out.push(['laptop (not looking at it)','rgba(238,243,238,.55)']);}
     else if(typing&&($('propDesk').checked||live('laptop'))){    // no face lock: laptop sits under your hands, screen just beyond them
@@ -1849,7 +1864,7 @@ function drawOverlay(c,s,ox,oy){
   const cv=c.ov;if(!cv)return;const bw=c.video.clientWidth,bh=c.video.clientHeight;
   if(cv.width!==bw||cv.height!==bh){cv.width=bw;cv.height=bh;}const x=cv.getContext('2d');x.clearRect(0,0,bw,bh);
   if(!$('showCams').checked)return;const W=c.video.videoWidth,H=c.video.videoHeight,X=q=>[ox+q.x*W*s,oy+q.y*H*s];
-  if($('blurOthers')?.checked&&c.others&&performance.now()-c.others.t<3000)for(const [a,b2,cc,d2] of c.others.boxes){
+  for(const [a,b2,cc,d2] of coverBoxes(c)){
     const p=X({x:a,y:b2}),q=X({x:cc,y:d2});x.fillStyle='rgba(20,24,20,.96)';x.fillRect(p[0],p[1],q[0]-p[0],q[1]-p[1]);
     x.strokeStyle='rgba(238,243,238,.5)';x.lineWidth=2;x.beginPath();x.moveTo(p[0],p[1]);x.lineTo(q[0],q[1]);x.moveTo(q[0],p[1]);x.lineTo(p[0],q[1]);x.stroke();
     x.fillStyle='rgba(238,243,238,.7)';x.font='12px Segoe UI';x.fillText('not you: hidden, not tracked',p[0]+6,p[1]+16);}
@@ -1977,6 +1992,8 @@ try{const v=JSON.parse(localStorage.getItem(VIEW_KEY)||'null');if(v&&isFinite(v.
 // test hook: mean drawBody time in ms for n frames of the still model (no camera needed)
 window.__view={project:(p,w,h)=>project(p,w,h),state:()=>({yaw,pitch,zoom:VIEW.zoom})};
 window.__fatigue={step:fatigueStep,FATIGUE,strain,seen:sawPerson,compute:()=>computeStrain(bodyModel())};   // test hook: drive the load x time model
+window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
+window.__laptopTop=laptopTop;   // test hook: laptop prop placement
 window.__benchDraw=n=>{const t=performance.now();for(let i=0;i<n;i++)drawBody();return (performance.now()-t)/n;};
 $('recPose').onclick=recordPose;
 try{if(localStorage.getItem('nymbus.token'))$('nymbusToken').placeholder='token saved ✓ (paste to replace)';}catch(e){}
