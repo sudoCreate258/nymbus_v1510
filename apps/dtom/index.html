@@ -809,8 +809,10 @@ function tickMinute(){
 }
 let nyQueue=(()=>{try{return JSON.parse(localStorage.getItem('nymbus.queue')||'[]');}catch(e){return [];}})(),nySent=0,nyBusy=false,nyLast='';
 const saveQueue=()=>{try{localStorage.setItem('nymbus.queue',JSON.stringify(nyQueue));}catch(e){}};
-// minute log version: v1 = fatigue rests only while no camera sees you, 10 s sit/stand hold, drive-mode legs reset, seat marker expiry (value only; schema unchanged)
-const MINUTE_VERSION='v1';
+// minute log version (value only; schema unchanged). Any change to what a minute means gets a new version.
+// v1: fatigue rests only while no camera sees you, 10 s sit/stand hold, drive-mode legs reset, seat marker expiry
+// v2: with the knees unseen, sit/stand from head height vs the face camera's standing eye height
+const MINUTE_VERSION='v2';
 function flushMinute(){
   const M=MINUTE,r=v=>v==null?null:Math.round(v*10)/10,lookT=M.look.screen+M.look.down+M.look.away,fs=M.faceN>0;
   const doc={schema:'nymbus.twin_minute.v1',t_start:M.start.toISOString(),t_end:new Date(Date.now()).toISOString(),source:'dtom',version:MINUTE_VERSION,
