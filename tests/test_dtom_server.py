@@ -159,3 +159,32 @@ def test_heartbeat_requires_pairing_and_code(srv):
     base = srv.start()
     assert call(base + "/api/landmarks", {"code": srv.CODE, "hb": True})[0] == 409
     assert call(base + "/api/landmarks", {"code": "000000", "hb": True})[0] == 403
+
+
+@pytest.mark.parametrize("ip,link", [
+    ("127.0.0.1", "usb-adb"), ("::1", "usb-adb"), ("::ffff:127.0.0.1", "usb-adb"),   # adb reverse arrives on localhost (T1)
+    ("192.168.42.129", "usb-tether"),                                                    # Android USB tether (T2)
+    ("192.168.1.23", "wifi"), ("10.0.0.7", "wifi"), ("172.16.5.4", "wifi"),              # LAN (T3)
+    ("192.168.43.12", "hotspot"), ("172.20.10.3", "hotspot"),                            # Android / iPhone hotspot (T4)
+    ("100.101.102.103", "cloud"),                                                        # Tailscale (T5)
+    ("1.1.1.1", None), ("not-an-ip", None),                                              # unknown: the page uses its selector
+])
+def test_link_label_from_the_sender_address(srv, ip, link):
+    assert srv.link_for(ip, in_docker=False) == link
+
+
+def test_link_label_unknown_in_docker_and_extra_hotspot_nets(srv, monkeypatch):
+    assert srv.link_for("127.0.0.1", in_docker=True) is None   # Docker NAT hides the real path
+    monkeypatch.setenv("NYMBUS_HOTSPOT_NETS", "10.20.30.0/24")
+    spec = importlib.util.spec_from_file_location("dtom_server_hotspot", SERVER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.link_for("10.20.30.4", in_docker=False) == "hotspot" and mod.link_for("10.20.31.4", in_docker=False) == "wifi"
+
+
+def test_landmarks_carry_the_link_label(srv, monkeypatch):
+    monkeypatch.delenv("NYMBUS_IN_DOCKER", raising=False)
+    base = srv.start()
+    assert call(base + "/api/pair", {"code": srv.CODE})[0] == 200
+    assert call(base + "/api/landmarks", {"code": srv.CODE, **pose(), "seq": 1, "t_cap": 1.0, "off": 0})[0] == 200
+    assert srv.PHONES["127.0.0.1"]["last"]["link"] == "usb-adb"

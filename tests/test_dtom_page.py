@@ -532,9 +532,9 @@ def test_laptop_prop_stays_in_front_of_the_face(page_url):
 
 
 def test_new_minute_carries_current_version(page_url):
-    """The minute log's version value: v2 = v1 plus sit/stand from standing eye height when the knees are unseen."""
+    """The minute log's version value: v3 = v2 plus joint_cameras and link labels from the actual path."""
     doc = _fs_run(page_url, "()=>{window.__noSave=true;__minute.flush();return __minute.log[__minute.log.length-1];}")
-    assert doc["version"] == "v2"
+    assert doc["version"] == "v3"
     assert doc["schema"] == "nymbus.twin_minute.v1" and doc["source"] == "dtom"
 
 
@@ -627,3 +627,23 @@ def test_hidden_knees_use_standing_eye_height(page_url):
     assert out[8] == " Standing eye height saved for camera B." and out[9] == 0.41
     assert out[10].startswith(" Face not seen") and out[11] == 0
     assert out[12:14] == [0, None]
+
+
+LINK_RUN = """()=>{window.__noSave=true;const M=__minute,out={};
+  M.flush();M.views([{c:{key:'C'}},{c:{key:'A'}}]);M.run(true);M.tick();M.views([]);M.tick();M.run(false);   // A and C sent joints; B ran but saw no one
+  const base={off:0,t_recv:null};
+  M.netSample('C',{...base,seq:1,t_cap:Date.now()-40,link:'hotspot'});    // server knew the path
+  M.netSample('D',{...base,seq:1,t_cap:Date.now()-40});                   // older server / Docker: no link → selector
+  out.log={C:M.NET.C.log[0][4],D:M.NET.D.log[0][4]};
+  M.flush();const d=M.log[M.log.length-1];out.joint=d.joint_cameras;out.net=d.net;out.version=d.version;return out;}"""
+
+
+def test_minute_records_joint_cameras_and_link_from_path(page_url):
+    """Item d: minutes list the cameras whose joints went into the body; each phone sample's link label comes
+    from the server (actual path), the page selector only as a fallback."""
+    out = _fs_run(page_url, LINK_RUN)
+    assert out["joint"] == ["A", "C"]
+    assert out["log"] == {"C": "hotspot", "D": "wifi"}   # wifi = the selector's default
+    assert out["net"]["C"]["link"] == "hotspot" and out["net"]["C"]["link_src"] == "ip"
+    assert out["net"]["D"]["link"] == "wifi" and out["net"]["D"]["link_src"] == "selector"
+    assert out["version"] == "v3"
