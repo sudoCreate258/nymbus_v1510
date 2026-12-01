@@ -400,6 +400,37 @@ def test_marked_monitors_persist_show_and_clear(page_url):
             browser.close()
 
 
+FATIGUE_RUN = """()=>{window.__noSave=true;const F=__fatigue,step=F.step,trace=[];let fat=0;
+  for(let s=0;s<20*60;s+=.5)fat=step(fat,.20,.5);        // high load (20% of max) for 20 min
+  trace.push(fat);
+  for(let m=1;m<=5;m++){for(let s=0;s<60;s+=.5)fat=step(fat,.02,.5);trace.push(fat);}   // then low load (2%) for 5 min
+  // a 15 min break off camera: the next pose counts the gap as rest instead of a 0.5 s step
+  F.strain.fat.back=1.2;F.strain.fat.neck=1.2;F.strain.last=performance.now()-900000;F.strain.seenT=F.strain.last;F.compute();   // nobody seen since
+  return {trace,rate:F.FATIGUE.BUILD_RATE,afterBreak:[F.strain.fat.back,F.strain.fat.neck]};}"""
+
+
+def test_fatigue_builds_under_high_load_then_falls_when_load_is_low(page_url):
+    r = _fs_run(page_url, FATIGUE_RUN)
+    t = r["trace"]
+    assert r["rate"] == 0.5  # build rate unchanged (named constant)
+    assert t[0] >= 1.0  # 20 min at 20% reaches the 'take a break' point
+    assert all(b < a for a, b in zip(t, t[1:]))  # falls every minute once the load is low
+    assert t[-1] < 0.35 * t[0]  # 4 min recovery time constant: about 70% gone after 5 min
+    assert all(v < 0.1 for v in r["afterBreak"])  # 15 min away from the cameras: recovered, not frozen at 100%
+
+
+FATIGUE_FACE_ONLY = """()=>{window.__noSave=true;const F=__fatigue,S=F.strain,t0=performance.now();
+  // camera A lost the body 10 min ago; camera B kept seeing the face the whole time (last seen just now)
+  S.fat.back=.8;S.fat.neck=.8;S.last=t0-600000;
+  for(let s=600;s>=0;s-=1)F.seen(t0-s*1000);
+  F.compute();return [S.fat.back,S.fat.neck];}"""
+
+
+def test_fatigue_holds_while_a_camera_still_sees_the_face(page_url):
+    back, neck = _fs_run(page_url, FATIGUE_FACE_ONLY)
+    assert abs(back - 0.8) < 0.01 and abs(neck - 0.8) < 0.01  # held: no 10-min rest credit, no build
+
+
 SMALL_FIXES = """()=>{window.__noSave=true;const S=__small,out={};
   // bug 13: a fresh low-back state reads in seconds, never 'for 0 min'
   S.LOWER.lumbar.state='rounded';S.LOWER.lumbar.s=20;out.lumbar20=S.lowerLine().map(l=>l[0]).join(' | ');

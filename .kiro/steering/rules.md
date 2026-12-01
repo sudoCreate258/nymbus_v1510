@@ -14,6 +14,8 @@ inclusion: always
   pre-session readings are stored; reject records flagged post-sauna.
 - SECA scans are ground truth for body composition; watch BIA is a trend proxy.
 - Pre-session subjective feel is never used to gate load decisions.
+- Fatigue build rate: halve only if back saturation is still >20% of sitting minutes after the decay fix.
+  (dtom `FATIGUE.BUILD_RATE`; the 29 Nov baseline had back fatigue saturated in 57% of sitting minutes.)
 - Records are immutable; a correction is a new record with a new CID that
   supersedes the old one. Never overwrite history.
 - Health data stays local. No external network calls from the app in M1–M4.
