@@ -405,7 +405,7 @@ FATIGUE_RUN = """()=>{window.__noSave=true;const F=__fatigue,step=F.step,trace=[
   trace.push(fat);
   for(let m=1;m<=5;m++){for(let s=0;s<60;s+=.5)fat=step(fat,.02,.5);trace.push(fat);}   // then low load (2%) for 5 min
   // a 15 min break off camera: the next pose counts the gap as rest instead of a 0.5 s step
-  F.strain.fat.back=1.2;F.strain.fat.neck=1.2;F.strain.last=performance.now()-900000;F.compute();
+  F.strain.fat.back=1.2;F.strain.fat.neck=1.2;F.strain.last=performance.now()-900000;F.strain.seenT=F.strain.last;F.compute();   // nobody seen since
   return {trace,rate:F.FATIGUE.BUILD_RATE,afterBreak:[F.strain.fat.back,F.strain.fat.neck]};}"""
 
 
@@ -417,3 +417,15 @@ def test_fatigue_builds_under_high_load_then_falls_when_load_is_low(page_url):
     assert all(b < a for a, b in zip(t, t[1:]))  # falls every minute once the load is low
     assert t[-1] < 0.35 * t[0]  # 4 min recovery time constant: about 70% gone after 5 min
     assert all(v < 0.1 for v in r["afterBreak"])  # 15 min away from the cameras: recovered, not frozen at 100%
+
+
+FATIGUE_FACE_ONLY = """()=>{window.__noSave=true;const F=__fatigue,S=F.strain,t0=performance.now();
+  // camera A lost the body 10 min ago; camera B kept seeing the face the whole time (last seen just now)
+  S.fat.back=.8;S.fat.neck=.8;S.last=t0-600000;
+  for(let s=600;s>=0;s-=1)F.seen(t0-s*1000);
+  F.compute();return [S.fat.back,S.fat.neck];}"""
+
+
+def test_fatigue_holds_while_a_camera_still_sees_the_face(page_url):
+    back, neck = _fs_run(page_url, FATIGUE_FACE_ONLY)
+    assert abs(back - 0.8) < 0.01 and abs(neck - 0.8) < 0.01  # held: no 10-min rest credit, no build
