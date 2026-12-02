@@ -7,7 +7,7 @@ The phone runs pose estimation in its own browser and sends ONLY joint positions
 (33 points x 4 numbers, ~10 times a second). No video or images leave the phone.
 Nothing is written to disk except a self-signed certificate in ./certs/.
 """
-import json, os, secrets, socket, ssl, subprocess, sys, threading, time
+import ipaddress, json, os, secrets, socket, ssl, subprocess, sys, threading, time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
@@ -19,6 +19,39 @@ PHONES = {}          # phone IP -> {"cam": "C", "last": {...}}; up to 6 phones (
 LETTERS = "CDEFGH"
 LOCK = threading.Condition()
 MAX_BODY = 64 * 1024
+
+# P1 link label from the path a phone's samples actually arrive on (values match the page's "phone link" selector).
+# adb reverse arrives from localhost; Android USB tether 192.168.42.x; hotspots: Android 192.168.43.x,
+# iPhone 172.20.10.0/28 (add others with NYMBUS_HOTSPOT_NETS="10.20.30.0/24,..."); Tailscale 100.64.0.0/10;
+# any other private address = Wi-Fi/LAN. None = unknown: the page falls back to its selector.
+TETHER_NETS = [ipaddress.ip_network("192.168.42.0/24")]
+HOTSPOT_NETS = [ipaddress.ip_network("192.168.43.0/24"), ipaddress.ip_network("172.20.10.0/28")] + [
+    ipaddress.ip_network(n.strip(), strict=False) for n in os.environ.get("NYMBUS_HOTSPOT_NETS", "").split(",") if n.strip()]
+TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def link_for(ip, in_docker=None):
+    """T1 usb-adb · T2 usb-tether · T3 wifi · T4 hotspot · T5 cloud, from the sender's address; None if unknown.
+    In Docker every published-port connection may arrive from the bridge gateway, so the address says nothing."""
+    if in_docker if in_docker is not None else os.environ.get("NYMBUS_IN_DOCKER"):
+        return None
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if a.is_loopback:
+        return "usb-adb"
+    if a in TAILSCALE_NET:
+        return "cloud"
+    if any(a in n for n in HOTSPOT_NETS):
+        return "hotspot"
+    if any(a in n for n in TETHER_NETS):
+        return "usb-tether"
+    if a.is_private:
+        return "wifi"
+    return None
 
 
 def lan_ip():
@@ -187,7 +220,7 @@ class Handler(SimpleHTTPRequestHandler):
                                       # timing for the network study: capture time (device clock), device->PC clock offset,
                                       # sequence number, best round trip, and PC receive time (all ms)
                                       "seq": num("seq"), "t_cap": num("t_cap"), "off": num("off"), "rtt": num("rtt"),
-                                      "t_recv": time.time() * 1000}
+                                      "t_recv": time.time() * 1000, "link": link_for(ip)}
                 STATE["seq"] += 1
                 LOCK.notify_all()
             return self.json(200, {"ok": True, "t": time.time() * 1000})

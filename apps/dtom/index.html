@@ -790,13 +790,13 @@ const REG=['neck','back','shL','shR'],COACH_REGION={head:'neck',lean:'back',shou
 let lastUsing=[];const MINUTE={start:null,last:0};
 function resetMinute(){const z=()=>({neck:0,back:0,shL:0,shR:0}),nul=()=>({neck:null,back:null,shL:null,shR:null});
   Object.assign(MINUTE,{free_stretch:null,relief:[],drove:false,start:new Date(Date.now()),frames:0,sideFrames:0,sit:0,stand:0,sum:z(),n:z(),max:nul(),fat:nul(),samePos:null,yawn0:FACE.yawns,
-    faceN:0,brow:0,pitch:0,look:{screen:0,down:0,away:0},using:{laptop:0,phone:0},events:[],cams:new Set()});}
+    faceN:0,brow:0,pitch:0,look:{screen:0,down:0,away:0},using:{laptop:0,phone:0},events:[],cams:new Set(),jcams:new Set()});}
 function minuteEvent(type,region){if(!MINUTE.start)resetMinute();MINUTE.events.push({t:new Date(Date.now()).toISOString(),type,region:region??null});}
 function tickMinute(){
   const now=performance.now(),dt=MINUTE.last?Math.min(.5,(now-MINUTE.last)/1000):0;MINUTE.last=now;
   if(!MINUTE.start)resetMinute();
   if(running){
-    MINUTE.frames++;CAMS.filter(c=>!c.off).forEach(c=>MINUTE.cams.add(c.key));if(sideFresh())MINUTE.sideFrames++;
+    MINUTE.frames++;CAMS.filter(c=>!c.off).forEach(c=>MINUTE.cams.add(c.key));for(const v of lastViews)MINUTE.jcams.add(v.c.key);if(sideFresh())MINUTE.sideFrames++;
     const post=$('posture').textContent;if(post==='sitting')MINUTE.sit+=dt;else if(post==='standing')MINUTE.stand+=dt;
     if(scan.done&&shadow.ready&&strain.last&&now-strain.last<1000){
       for(const k of REG){if((k==='neck'||k==='back')&&strain.noSide)continue;   // no side view: stays null, never 0
@@ -812,11 +812,12 @@ const saveQueue=()=>{try{localStorage.setItem('nymbus.queue',JSON.stringify(nyQu
 // minute log version (value only; schema unchanged). Any change to what a minute means gets a new version.
 // v1: fatigue rests only while no camera sees you, 10 s sit/stand hold, drive-mode legs reset, seat marker expiry
 // v2: with the knees unseen, sit/stand from head height vs the face camera's standing eye height
-const MINUTE_VERSION='v2';
+// v3: joint_cameras (cameras whose joints went into the body); net link label from the phone's actual address, selector only as fallback (link_src)
+const MINUTE_VERSION='v3';
 function flushMinute(){
   const M=MINUTE,r=v=>v==null?null:Math.round(v*10)/10,lookT=M.look.screen+M.look.down+M.look.away,fs=M.faceN>0;
   const doc={schema:'nymbus.twin_minute.v1',t_start:M.start.toISOString(),t_end:new Date(Date.now()).toISOString(),source:'dtom',version:MINUTE_VERSION,
-    cameras:[...M.cams],side_view_pct:M.frames?Math.round(100*M.sideFrames/M.frames):null,
+    cameras:[...M.cams],joint_cameras:[...M.jcams].sort(),side_view_pct:M.frames?Math.round(100*M.sideFrames/M.frames):null,
     posture:{sitting_s:Math.round(M.sit),standing_s:Math.round(M.stand)},
     load_pct_avg:Object.fromEntries(REG.map(k=>[k,M.n[k]?r(M.sum[k]/M.n[k]):null])),
     load_pct_max:Object.fromEntries(REG.map(k=>[k,r(M.max[k])])),fatigue_max:Object.fromEntries(REG.map(k=>[k,r(M.fat[k])])),
@@ -984,20 +985,22 @@ try{if(DEMO)throw 0;const es=new EventSource('/api/stream');es.onmessage=e=>{con
     netSample(k,p);}};}catch(e){}
 // ---- network study (P1): per phone camera, delay from capture on the device to arrival in this page, delivery rate, losses ----
 const NET={},MINLOG=[];
-window.__minute={flush:()=>{if(!MINUTE.start)resetMinute();flushMinute();},log:MINLOG};   // test hook: close the current minute (opening one if no camera has run) and read the log
+window.__minute={flush:()=>{if(!MINUTE.start)resetMinute();flushMinute();},log:MINLOG,M:MINUTE,tick:()=>tickMinute(),views:v=>{lastViews=v;},run:v=>{running=v;},netSample:(k,p)=>netSample(k,p),NET};   // test hook: close the current minute (opening one if no camera has run) and read the log
+// link label: from the address the phone's samples arrived from (server); the page selector only when the server can't tell
+function netLinkOf(p){return p.link?{link:p.link,src:'ip'}:{link:$('netLink')?.value||'unknown',src:'selector'};}
 function netSample(k,p){if(p.seq==null||p.t_cap==null)return;const N=NET[k]||(NET[k]={lat:[],srv:[],seqs:0,gaps:0,lastSeq:null,t0:Date.now(),n:0,min:{lat:[],gaps:0,n:0},log:[]});
   if(N.lastSeq===p.seq)return;                                  // same message re-sent by the stream: count once
   if(N.lastSeq!=null&&p.seq>N.lastSeq+1){N.gaps+=p.seq-N.lastSeq-1;N.min.gaps+=p.seq-N.lastSeq-1;}
-  N.lastSeq=p.seq;N.n++;N.min.n++;
+  N.lastSeq=p.seq;N.n++;N.min.n++;const L=netLinkOf(p);N.link=L.link;N.linkSrc=L.src;
   if(p.off!=null){const cap=p.t_cap+p.off,e2e=Date.now()-cap,srv=p.t_recv!=null?p.t_recv-cap:null;
     if(e2e>-50&&e2e<10000){N.lat.push(e2e);N.min.lat.push(e2e);if(N.lat.length>300)N.lat.shift();}
-    if(N.log.length<100000)N.log.push([Date.now(),Math.round(e2e),srv==null?null:Math.round(srv),p.seq,$('netLink')?.value||'unknown']);   // P1: one row per received sample
+    if(N.log.length<100000)N.log.push([Date.now(),Math.round(e2e),srv==null?null:Math.round(srv),p.seq,L.link]);   // P1: one row per received sample
     if(srv!=null&&srv>-50&&srv<10000){N.srv.push(srv);if(N.srv.length>300)N.srv.shift();}}}
 const pct=(a,q)=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(q*s.length))];};
 function netText(k){const N=NET[k];if(!N||!N.lat.length)return '';const hz=N.n/Math.max(1,(Date.now()-N.t0)/1000),loss=100*N.gaps/Math.max(1,N.gaps+N.n);
   return ` · delay ${Math.round(pct(N.lat,.5))} ms (p95 ${Math.round(pct(N.lat,.95))}) · ${hz.toFixed(1)}/s · lost ${loss.toFixed(1)}%`;}
 function netMinute(){const out={};for(const [k,N] of Object.entries(NET)){const L=N.min.lat;
-    out[k]={link:$('netLink')?.value||'unknown',n:N.min.n,lost:N.min.gaps,p50_ms:L.length?Math.round(pct(L,.5)):null,p95_ms:L.length?Math.round(pct(L,.95)):null};N.min={lat:[],gaps:0,n:0};}
+    out[k]={link:N.link||$('netLink')?.value||'unknown',link_src:N.linkSrc||'selector',n:N.min.n,lost:N.min.gaps,p50_ms:L.length?Math.round(pct(L,.5)):null,p95_ms:L.length?Math.round(pct(L,.95)):null};N.min={lat:[],gaps:0,n:0};}
   return out;}
 function loop(){
   if(!running)return;
