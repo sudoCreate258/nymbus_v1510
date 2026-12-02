@@ -52,7 +52,7 @@
 </style>
 </head>
 <body>
-<div id="demoBanner" hidden style="background:#1b2a3a;border-bottom:1px solid #3a5a7a;color:#cfe0f0;padding:8px 14px;font:14px system-ui">Demo · runs on your device · no video or data leaves this browser · estimates, not medical advice</div>
+<div id="demoBanner" hidden style="background:#1b2a3a;border-bottom:1px solid #3a5a7a;color:#cfe0f0;padding:8px 14px;font:14px system-ui">Demo · runs on your device · <b>Runs on this device. No video or data leaves your browser.</b> Demo · estimates, not medical advice</div>
 <script>
 // Demo mode: any host except localhost/127.0.0.1, or ?demo=1. No Nymbus, token, phone pairing or /api/* in demo.
 var DEMO=!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)||/[?&]demo=1(&|$)/.test(location.search);
@@ -206,7 +206,15 @@ Each camera gives 3D joint positions; angles are fused per joint from the camera
 
 <script type="module">
 const $=id=>document.getElementById(id);
-const VERSION='0.10.14';
+const VERSION='0.10.14';   // scripts/fetch-dtom-models.sh pins the same version for the Pages demo
+// Pose library, wasm and models: the demo (GitHub Pages) serves its own copies from ./vendor/mediapipe/ (fetched at
+// build time by pages.yml), so no third party sees a visitor. Localhost keeps the CDN, as before.
+const MP_CDN=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}`,MP_GCS='https://storage.googleapis.com/mediapipe-models/';
+const MP_MODELS={pose:'pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+  face:'face_landmarker/face_landmarker/float16/1/face_landmarker.task',objects:'object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite'};
+const MP=DEMO?{lib:new URL('vendor/mediapipe/vision_bundle.mjs',location.href).href,wasm:new URL('vendor/mediapipe/wasm',location.href).href,
+               model:k=>new URL('vendor/mediapipe/models/'+MP_MODELS[k].split('/').pop(),location.href).href}
+             :{lib:`${MP_CDN}/vision_bundle.mjs`,wasm:`${MP_CDN}/wasm`,model:k=>MP_GCS+MP_MODELS[k]};
 const CAMS=[{key:'A',ov:$('ovA'),video:$('vA'),sel:$('camA'),tag:$('tagA'),meter:$('mA'),ltxt:$('lA')},
             {key:'B',ov:$('ovB'),video:$('vB'),sel:$('camB'),tag:$('tagB'),meter:$('mB'),ltxt:$('lB')}];
 CAMS.forEach(c=>{c.vid=c.video;c.sc=document.createElement('canvas');c.sc.className='src';c.vid.after(c.sc);
@@ -262,9 +270,9 @@ async function listCams(){
   return devs.length;
 }
 async function makeLandmarker(){
-  if(!vision){vision=await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/vision_bundle.mjs`);}
-  const fs=await vision.FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`);
-  return vision.PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',delegate:'GPU'},runningMode:'VIDEO',numPoses:2});
+  if(!vision){vision=await import(MP.lib);}
+  const fs=await vision.FilesetResolver.forVisionTasks(MP.wasm);
+  return vision.PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:MP.model('pose'),delegate:'GPU'},runningMode:'VIDEO',numPoses:2});
 }
 // ---- face: real head direction, eye gaze, where the laptop screen is, and mannerisms (camera B = the laptop camera) ----
 let faceLM=null;
@@ -275,8 +283,8 @@ let SCREENS=[];try{SCREENS=JSON.parse(localStorage.getItem('nymbus.screens')||'[
 function showScreens(){const el=$('screensInfo');if(el)el.textContent=SCREENS.length?'laptop + '+SCREENS.map(m=>`${m.name} (${Math.abs(Math.round(m.gp-(FACE.level||0)))}° ${m.gp-(FACE.level||0)>=0?'below':'above'} eye level)`).join(', '):'laptop only';}
 const faceCamKey=()=>{const v=$('faceCam')?.value;if(v==='A'&&!CAMS[0].off)return 'A';if(v==='B'&&!CAMS[1].off)return 'B';return CAMS[1].off?'A':'B';};
 async function makeFace(){
-  try{const fs=await vision.FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`);
-    return await vision.FaceLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:'GPU'},
+  try{const fs=await vision.FilesetResolver.forVisionTasks(MP.wasm);
+    return await vision.FaceLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:MP.model('face'),delegate:'GPU'},
       runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true});}catch(e){console.warn('face model unavailable',e);return null;}
 }
 const deg=r=>r*180/Math.PI,rad=d=>d*Math.PI/180;
@@ -852,8 +860,8 @@ async function sendQueue(){
 function showSend(){const el=$('sendState');if(!el)return;el.textContent=`${nySent} sent · ${nyQueue.length} waiting · ${nyLast}`;
   el.style.color=nyLast.startsWith('stored')?'var(--accent)':nyLast?'var(--hot)':'';}
 async function makeDetector(){
-  try{const fs=await vision.FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`);
-    return await vision.ObjectDetector.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite',delegate:'GPU'},
+  try{const fs=await vision.FilesetResolver.forVisionTasks(MP.wasm);
+    return await vision.ObjectDetector.createFromOptions(fs,{baseOptions:{modelAssetPath:MP.model('objects'),delegate:'GPU'},
       runningMode:'VIDEO',scoreThreshold:.4,maxResults:8});}catch(e){console.warn('object detector unavailable',e);return null;}
 }
 const OBJ_KIND={'cell phone':'phone',laptop:'laptop',keyboard:'desk',mouse:'desk','dining table':'desk',tv:'desk',cup:'drink',bottle:'drink','wine glass':'drink',

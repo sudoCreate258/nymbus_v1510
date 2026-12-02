@@ -362,10 +362,58 @@ def test_demo_mode_banner_hides_nymbus_and_calls_no_api(page_url):
             page.wait_for_timeout(2500)
             v = _demo_visible(page)
             assert v == {"#demoBanner": True, "#sendNymbus": False, "#nymbusToken": False, "#phoneBox": False}
-            assert "no video or data leaves this browser" in page.locator("#demoBanner").inner_text()
+            assert "Runs on this device. No video or data leaves your browser." in page.locator("#demoBanner").inner_text()
             assert not [u for u in seen if "127.0.0.1:8000" in u or "/api/" in urlparse(u).path]
         finally:
             browser.close()
+
+
+VENDOR = DTOM / "vendor" / "mediapipe"
+
+
+def _demo_requests(page_url, until_js, timeout=15000):
+    """Open the demo and record every request it makes. Anything that is not a GET for this site's own
+    static files (another host, or /api/ on this host) is aborted and recorded as foreign."""
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            own, foreign = [], []
+
+            def gate(route):
+                r = route.request
+                if r.url.startswith(page_url + "/") and r.method == "GET" and not urlparse(r.url).path.startswith("/api/"):
+                    own.append(urlparse(r.url).path)
+                    return route.continue_()
+                foreign.append(f"{r.method} {r.url}")
+                return route.abort()
+
+            page.route("**/*", gate)
+            page.goto(page_url + "/index.html?demo=1")
+            page.wait_for_function(until_js, timeout=timeout)
+            page.wait_for_timeout(3000)  # anything requested after load counts too
+            return own, foreign, page.inner_text("#status")
+        finally:
+            browser.close()
+
+
+def test_demo_requests_only_its_own_static_assets(page_url):
+    """M3 Pages demo: after load the page asks only its own site for files (page, pose library, wasm, models).
+    No CDN, no model host, no API. Without the fetched models (CI) the start fails cleanly; the requests still count."""
+    own, foreign, _ = _demo_requests(
+        page_url, "/Could not start|Tracking/.test(document.querySelector('#status')?.textContent||'')")
+    assert foreign == [], foreign
+    assert "/vendor/mediapipe/vision_bundle.mjs" in own, own
+
+
+@pytest.mark.skipif(not (VENDOR / "models" / "pose_landmarker_lite.task").exists(),
+                    reason="run scripts/fetch-dtom-models.sh to test the self-hosted models end to end")
+def test_demo_tracks_with_self_hosted_models_and_no_outside_request(page_url):
+    own, foreign, st = _demo_requests(page_url, "document.querySelector('#status')?.textContent.startsWith('Tracking')",
+                                      timeout=60000)
+    assert foreign == [], foreign
+    assert "/vendor/mediapipe/models/pose_landmarker_lite.task" in own, own
+    assert any(u.startswith("/vendor/mediapipe/wasm/") and u.endswith(".wasm") for u in own), own
 
 
 def test_localhost_keeps_nymbus_controls_and_no_banner(page_url):

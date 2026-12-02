@@ -5,8 +5,12 @@ proportions, and estimates posture, muscle load, fatigue and lower-body time-in-
 browser on this computer. No video or images are saved or sent.
 
 ## Try it
-Public demo: `https://<github-user>.github.io/<repo>/` (published from `develop` by `.github/workflows/pages.yml`).
-Privacy: it runs entirely in your browser. No video, images or data are uploaded; there is no server and no account.
+Public demo: https://sudocreate258.github.io/nymbus_v1510/ (published from `develop` by `.github/workflows/pages.yml`).
+Privacy: runs on this device. No video or data leaves your browser; there is no server and no account. The demo loads
+the MediaPipe library, wasm and models from the Pages site itself (`vendor/mediapipe/`, fetched at build time by
+`scripts/fetch-dtom-models.sh`, pinned to the page's `VERSION` with SHA-256 checks), so no CDN sees a visitor.
+Localhost still loads them from the CDN. To test the self-hosted path locally: `bash scripts/fetch-dtom-models.sh`
+(writes the gitignored `apps/dtom/vendor/`), then open the page with `?demo=1`.
 Demo mode hides the Nymbus send, token, phone pairing and network-session export, and shows a banner. It is on for any
 host except localhost/127.0.0.1, or with `?demo=1`. Estimates, not medical advice.
 
