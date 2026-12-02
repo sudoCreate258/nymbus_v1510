@@ -1,5 +1,6 @@
 name: pages
 on:
+  workflow_dispatch:   # redeploy by hand: gh workflow run pages.yml --ref develop
   push:
     branches: [develop]
     paths: ["apps/dtom/**", "scripts/fetch-dtom-models.sh"]
