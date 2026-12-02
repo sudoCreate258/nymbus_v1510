@@ -1,11 +1,15 @@
 # nymbus_v1510
 
+[![CI](https://github.com/sudoCreate258/nymbus_v1510/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/sudoCreate258/nymbus_v1510/actions/workflows/ci.yml?query=branch%3Adevelop)
+[![Pages](https://github.com/sudoCreate258/nymbus_v1510/actions/workflows/pages.yml/badge.svg)](https://github.com/sudoCreate258/nymbus_v1510/actions/workflows/pages.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+
 SPDX-License-Identifier: AGPL-3.0-or-later
 
-![CI](https://github.com/sudoCreate258/nymbus_v1510/actions/workflows/ci.yml/badge.svg)
+Nymbus phase 1: a local-first personal health digital twin. Django 5 + PostgreSQL 16 in Docker Compose; health data stays on your machine.
 
-
-Local-first personal health digital twin (Nymbus phase 1). Django 5 + PostgreSQL 16 in Docker Compose. Health data stays local.
+**[Try dtom in your browser →](https://sudocreate258.github.io/nymbus_v1510/)** Webcam pose to joint-load estimates.
+Runs on your device. No video or data leaves your browser.
 
 ## Try dtom in your browser
 
@@ -17,7 +21,22 @@ Pages site itself (`scripts/fetch-dtom-models.sh` fetches pinned, checksummed co
 other third party is contacted at runtime. No account, no server, no Nymbus. Estimates, not medical advice.
 Published from `develop` by `.github/workflows/pages.yml`; details in `apps/dtom/README.md`.
 
+## Modules
+
+| Module | What it does | How data gets in |
+|---|---|---|
+| Probes | Cognitive probes (puzzle sets, rapid games, mini-puzzles); baselines, rolling medians, amber/red flags | Admin, phone check-in |
+| Chess | Chess games as `chess_game` probe records; weekly view beside sleep | `manage.py import_chess_games` |
+| Work and zone | Work blocks, discomfort checks, resets; focus share and zone flag | Phone check-in |
+| Training log | Strength sessions and sets; weekly volume, RIR, deloads | `manage.py ingest_training_csv` |
+| Posture (dtom) | Camera twin in the browser (`apps/dtom`): posture, joint load, fatigue. Sends 1-minute `twin_minute` summaries (minute log version v3) to `/api/twin/minute` | dtom page, `import_twin_capture`; erase a window with `erase_dtom` (dry run first) |
+| Wearables | Samsung Health daily export (`WearableDay`) | `manage.py import_samsung_health` |
+
+Probes, chess, zone, training and dtom have manifests in `modules/*/module.json`; the Samsung import has none. Records are immutable; see `docs/DATA_MODEL.md`.
+
 ## Run
+
+On Linux (e.g. lazarus), use the daily start below. On Windows:
 
 Requires Docker Desktop. A .env file is required (fail-closed, no built-in password fallbacks): copy .env.example to .env and set your own values before starting. Compose refuses to start without it.
 
