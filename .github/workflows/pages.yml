@@ -2,7 +2,7 @@ name: pages
 on:
   push:
     branches: [develop]
-    paths: ["apps/dtom/**"]
+    paths: ["apps/dtom/**", "scripts/fetch-dtom-models.sh"]
 permissions:
   contents: read
   pages: write
@@ -22,6 +22,8 @@ jobs:
         run: |
           mkdir site
           cp apps/dtom/index.html site/index.html
+      - name: Self-host the pose library, wasm and models (pinned, SHA-256 checked)
+        run: bash scripts/fetch-dtom-models.sh site/vendor/mediapipe
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -7,6 +7,16 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 Local-first personal health digital twin (Nymbus phase 1). Django 5 + PostgreSQL 16 in Docker Compose. Health data stays local.
 
+## Try dtom in your browser
+
+https://sudocreate258.github.io/nymbus_v1510/
+
+dtom, the camera twin, as a public demo: open the link, allow the webcam, and it builds a 3D twin and estimates posture and load.
+Runs on this device. No video or data leaves your browser. The pose library, wasm and models are served by the
+Pages site itself (`scripts/fetch-dtom-models.sh` fetches pinned, checksummed copies at build time), so no CDN or
+other third party is contacted at runtime. No account, no server, no Nymbus. Estimates, not medical advice.
+Published from `develop` by `.github/workflows/pages.yml`; details in `apps/dtom/README.md`.
+
 ## Run
 
 Requires Docker Desktop. A .env file is required (fail-closed, no built-in password fallbacks): copy .env.example to .env and set your own values before starting. Compose refuses to start without it.
