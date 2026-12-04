@@ -3,10 +3,11 @@
 Plain Python, no Django imports.
 
 - A minute counts only if dtom measured it: gap records (minute v5 gap_reason hidden / stopped / no_detection) do not.
-- Minutes of different dtom minute versions mean different things, so the baseline and the day use one version: the
-  newest one in the data (the owner's rule, 1 Dec 2026). Older minutes are counted, never mixed in.
-- Until BASELINE_DAYS earlier days with measured minutes exist, the result says "baseline forming: N of 3 days" and
-  compares nothing.
+- Versions (owner, 3 Dec 2026; field table in .planner/dtom-minute-versions.md): the load regions (neck, back,
+  shoulders: load_pct_avg, meaning unchanged since v3) use v3-v5 minutes; the seated-time / lower-body regions (hip
+  flexors, calves, lumbar) and any fatigue comparison use v5 only. Other minutes are counted, never mixed in.
+- Until BASELINE_DAYS earlier days with measured minutes exist for a region's versions, that region says
+  "baseline forming: N of 3 days" and compares nothing.
 - The flag rule is the one written in draft 028 (median + 2 spreads for 10+ minutes in a row). Its numbers are
   NOT tuned: synthetic data cannot tune them. They live here, in one place, to be set on real data later.
 - Wording: "hypothesis", evidence counts, no diagnosis.
@@ -20,6 +21,9 @@ WINDOW_DAYS = 28         # baseline looks back this far
 SPREADS = 2              # above baseline = above median + SPREADS x spread (MAD)
 RUN_MIN = 10             # ... for at least RUN_MIN measured minutes in a row
 GAP_REASONS = ("hidden", "stopped", "no_detection")
+# which minute versions may be compared with each other, per group of regions (owner, 3 Dec 2026)
+VERSION_GROUPS = {"load": ("v3", "v4", "v5"), "seated": ("v5",)}
+FATIGUE_VERSIONS = ("v5",)  # for a fatigue_max comparison (none in v0)
 
 # region -> how one minute is read (None = not measured that minute)
 REGIONS = {
@@ -30,6 +34,8 @@ REGIONS = {
     "calves": ("lower", "legs_still_pct"),
     "lumbar": ("lower", "rounded_s"),
 }
+REGION_GROUP = {"neck": "load", "back": "load", "shoulders": "load",
+                "hip_flexors": "seated", "calves": "seated", "lumbar": "seated"}
 REGION_LABELS = {"neck": "Neck", "back": "Low back load", "shoulders": "Shoulders", "hip_flexors": "Hip flexors",
                  "calves": "Calves (legs still)", "lumbar": "Lumbar (rounded, s/min)"}
 RELIEF_REGIONS = {"neck": ("neck",), "back": ("back",), "shoulders": ("shL", "shR")}  # dtom relief event regions
@@ -110,29 +116,38 @@ def _relief_count(docs, region):
 def insights(all_docs, day, tz):
     """Compare `day` with the owner's earlier days (up to WINDOW_DAYS back). all_docs: minute documents as stored."""
     docs = [d for d in all_docs if measured(d)]
-    versions = sorted({d.get("version") or "v0" for d in docs}, key=lambda v: (len(v), v))
-    version = versions[-1] if versions else None
-    same = [d for d in docs if (d.get("version") or "v0") == version]
     first = day - datetime.timedelta(days=WINDOW_DAYS)
-    before = [d for d in same if first <= _day(d, tz) < day]
-    today = [d for d in same if _day(d, tz) == day]
-    days = sorted({_day(d, tz) for d in before})
-    state = {"version": version, "baseline_days": len(days), "needed_days": BASELINE_DAYS,
-             "other_version_minutes": len(docs) - len(same), "gap_minutes": len(all_docs) - len(docs),
-             "today_minutes": len(today), "rule": {"spreads": SPREADS, "run_min": RUN_MIN, "tuned": False}}
-    if len(days) < BASELINE_DAYS:
-        return {**state, "forming": True, "rows": []}
-    base = baseline(before, tz)
+    groups = {}
+    for g, versions in VERSION_GROUPS.items():
+        same = [d for d in docs if (d.get("version") or "v0") in versions]
+        before = [d for d in same if first <= _day(d, tz) < day]
+        groups[g] = {"versions": versions, "before": before, "today": [d for d in same if _day(d, tz) == day],
+                     "days": len({_day(d, tz) for d in before})}
+    usable = {(d.get("version") or "v0") for d in docs} & {v for vs in VERSION_GROUPS.values() for v in vs}
+    state = {"groups": {g: {"versions": "–".join([v["versions"][0], v["versions"][-1]]) if len(v["versions"]) > 1
+                            else v["versions"][0], "baseline_days": v["days"], "forming": v["days"] < BASELINE_DAYS}
+                        for g, v in groups.items()},
+             "needed_days": BASELINE_DAYS, "other_version_minutes": sum(1 for d in docs if (d.get("version") or "v0")
+                                                                       not in usable),
+             "gap_minutes": len(all_docs) - len(docs),
+             "rule": {"spreads": SPREADS, "run_min": RUN_MIN, "tuned": False}}
+    state["baseline_days"] = groups["load"]["days"]
+    state["forming"] = all(g["forming"] for g in state["groups"].values())
     rows = []
     for region in REGIONS:
+        G = groups[REGION_GROUP[region]]
+        if G["days"] < BASELINE_DAYS:
+            continue
+        base = baseline(G["before"], tz)
+        today = G["today"]
         for act in sorted({activity(d) for d in today}):
             b = base.get((region, act))
             vals = [region_value(d, region) for d in today if activity(d) == act]
             seen = [v for v in vals if v is not None]
             if not seen:
                 continue
-            row = {"region": region, "label": REGION_LABELS[region], "activity": act,
-                   "today_median": statistics.median(seen), "today_minutes": len(seen),
+            row = {"region": region, "label": REGION_LABELS[region], "activity": act, "versions": state["groups"][
+                REGION_GROUP[region]]["versions"], "today_median": statistics.median(seen), "today_minutes": len(seen),
                    "baseline": b, "flag": None}
             if b and b["days"] >= BASELINE_DAYS and b["spread"] is not None:
                 limit = b["median"] + SPREADS * b["spread"]
@@ -147,4 +162,4 @@ def insights(all_docs, day, tz):
             else:
                 row["note"] = "no baseline for this region and activity yet"
             rows.append(row)
-    return {**state, "forming": False, "rows": rows}
+    return {**state, "rows": rows}

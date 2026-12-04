@@ -42,16 +42,30 @@ def baseline_days(k, neck_cycle=(9.0, 10.0, 11.0)):
 def test_forming_until_three_earlier_days():
     r = ins.insights(baseline_days(2) + day_of(DAY), DAY, UTC)
     assert r["forming"] is True and r["baseline_days"] == 2 and r["needed_days"] == 3 and r["rows"] == []
+    assert r["groups"]["load"]["forming"] and r["groups"]["seated"]["baseline_days"] == 2
     assert ins.insights([], DAY, UTC)["baseline_days"] == 0
 
 
-def test_gap_records_and_older_versions_never_count():
+def test_gap_records_never_count_and_versions_follow_the_region():
     gaps = [minute(datetime.datetime.combine(DAY - datetime.timedelta(days=d), datetime.time(9), tzinfo=UTC),
                    gap_reason=reason) for d, reason in ((1, "stopped"), (2, "hidden"), (3, "no_detection"))]
-    old = day_of(DAY - datetime.timedelta(days=5), version="v4")
-    r = ins.insights(baseline_days(2) + gaps + old + day_of(DAY), DAY, UTC)
-    assert r["forming"] is True and r["baseline_days"] == 2  # day 3 had only a no_detection record
-    assert r["gap_minutes"] == 3 and r["other_version_minutes"] == 30 and r["version"] == "v5"
+    v2 = day_of(DAY - datetime.timedelta(days=6), version="v2")
+    v3 = day_of(DAY - datetime.timedelta(days=5), version="v3")
+    v4 = day_of(DAY - datetime.timedelta(days=4), version="v4")
+    r = ins.insights(baseline_days(2) + gaps + v2 + v3 + v4 + day_of(DAY), DAY, UTC)
+    assert r["gap_minutes"] == 3 and r["other_version_minutes"] == 30  # v2 only
+    assert r["groups"]["load"] == {"versions": "v3–v5", "baseline_days": 4, "forming": False}  # 2 v5 days + v3 + v4
+    assert r["groups"]["seated"] == {"versions": "v5", "baseline_days": 2, "forming": True}  # v5 only
+    assert {row["region"] for row in r["rows"]} <= {"neck", "back", "shoulders"} and r["rows"]
+
+
+def test_hip_flexors_use_v5_minutes_only():
+    lb = {"hip_flexor_pct": 20, "legs_still_pct": None, "rounded_s": None}
+    old = [m for k in (1, 2, 3) for m in day_of(DAY - datetime.timedelta(days=k), version="v4", lower_body=lb)]
+    new = [m for k in (4, 5, 6) for m in day_of(DAY - datetime.timedelta(days=k), lower_body={**lb, "hip_flexor_pct": 50})]
+    today = day_of(DAY, lower_body={**lb, "hip_flexor_pct": 50})
+    hip = next(row for row in ins.insights(old + new + today, DAY, UTC)["rows"] if row["region"] == "hip_flexors")
+    assert hip["versions"] == "v5" and hip["baseline"]["median"] == 50 and hip["baseline"]["days"] == 3
 
 
 def test_comparison_per_region_and_activity_and_hypothesis_after_a_long_run():
@@ -91,7 +105,7 @@ def test_page_shows_forming_state_then_comparison(client_in):  # noqa: F811
     for d in day_of(DAY, n=12, neck=30.0):
         store(mike, d)
     html = client_in.get(url).content.decode()
-    assert "Baseline forming: 0 of 3 days." in html and "not a diagnosis" in html
+    assert "baseline forming: 0 of 3 days." in html and "not a diagnosis" in html and "v3–v5" in html
     for d in baseline_days(3):
         store(mike, d)
     html = client_in.get(url).content.decode()
