@@ -504,8 +504,10 @@ FATIGUE_RUN = """()=>{window.__noSave=true;const F=__fatigue,step=F.step,trace=[
   for(let s=0;s<20*60;s+=.5)fat=step(fat,.20,.5);        // high load (20% of max) for 20 min
   trace.push(fat);
   for(let m=1;m<=5;m++){for(let s=0;s<60;s+=.5)fat=step(fat,.02,.5);trace.push(fat);}   // then low load (2%) for 5 min
-  // a 15 min break off camera: the next pose counts the gap as rest instead of a 0.5 s step
-  F.strain.fat.back=1.2;F.strain.fat.neck=1.2;F.strain.last=performance.now()-900000;F.strain.seenT=F.strain.last;F.compute();   // nobody seen since
+  // a 15 min break off camera in good light (presence 'away', v5): the next pose counts it as rest, not a 0.5 s step
+  const M=__minute,t0=performance.now();M.run(true);M.CAMS[0].off=false;M.CAMS[0].luma=.6;M.reset();
+  F.strain.fat.back=1.2;F.strain.fat.neck=1.2;F.strain.last=t0-900000;F.strain.seenT=F.strain.last;M.PRESENCE.lastT=0;
+  for(let s=900;s>=0;s--)M.presence(t0-s*1000);F.compute();M.run(false);
   return {trace,rate:F.FATIGUE.BUILD_RATE,afterBreak:[F.strain.fat.back,F.strain.fat.neck]};}"""
 
 
@@ -582,10 +584,10 @@ def test_laptop_prop_stays_in_front_of_the_face(page_url):
 
 
 def test_new_minute_carries_current_version(page_url):
-    """The minute log's version value: v4 = v3 plus the same-position restart/cap, hip flexors capped at 100 and the
-    checked auto-scan update (051 PR B)."""
+    """The minute log's version value: v5 = v4 plus wall-clock minutes with gap records and one presence state
+    (051 PR A)."""
     doc = _fs_run(page_url, "()=>{window.__noSave=true;__minute.flush();return __minute.log[__minute.log.length-1];}")
-    assert doc["version"] == "v4"
+    assert doc["version"] == "v5"
     assert doc["schema"] == "nymbus.twin_minute.v1" and doc["source"] == "dtom"
 
 
@@ -697,7 +699,7 @@ def test_minute_records_joint_cameras_and_link_from_path(page_url):
     assert out["log"] == {"C": "hotspot", "D": "wifi"}   # wifi = the selector's default
     assert out["net"]["C"]["link"] == "hotspot" and out["net"]["C"]["link_src"] == "ip"
     assert out["net"]["D"]["link"] == "wifi" and out["net"]["D"]["link_src"] == "selector"
-    assert out["version"] == "v4"
+    assert out["version"] == "v5"
 
 
 # ---- 051 PR B: bugs 19-23 (synthetic values only) ----
@@ -836,3 +838,75 @@ def test_demo_never_shows_the_token_banner(page_url):
             assert page.locator("#tokenBanner").is_visible() is False
         finally:
             browser.close()
+
+
+# ---- 051 PR A: bugs 17-18, minute v5 (synthetic values only) ----
+
+GAP_RUN = """(hidden)=>{window.__noSave=true;const M=__minute,T0=Date.UTC(2026,0,5,8,11,11),min=60000;
+  M.run(true);M.strain.seenT=performance.now();M.reset(T0);M.tick(T0+1000);   // tracking you at 08:11:12, last tick before the stall
+  M.setHidden(hidden);                                                         // the tab is hidden (or not) during the stall
+  const n0=M.log.length;M.tick(Date.UTC(2026,0,5,8,55,5));             // loop runs again at 08:55:05
+  const out=M.log.slice(n0).map(d=>({s:d.t_start,e:d.t_end,gap:d.gap_reason||null,pres:d.presence,v:d.version}));
+  M.run(false);return {out,next:M.M.start.toISOString(),doc:M.log[M.log.length-1]};}"""
+
+
+def test_43_min_stall_gives_43_gap_minutes(page_url):
+    """Bug 17: a 43-min stall inside a session is 43 one-minute records with gap_reason, not one long minute."""
+    r = _fs_run(page_url, f"({GAP_RUN})(false)")
+    out = r["out"]
+    assert out[0]["s"] == "2026-01-05T08:11:11.000Z" and out[0]["e"] == "2026-01-05T08:12:00.000Z"  # ends on the boundary
+    assert out[0]["gap"] is None
+    gaps = out[1:]
+    assert len(gaps) == 43 and {g["gap"] for g in gaps} == {"stopped"}
+    assert gaps[0]["s"] == "2026-01-05T08:12:00.000Z" and gaps[-1]["e"] == "2026-01-05T08:55:00.000Z"
+    assert all(g["pres"] == {"seen_s": 0, "away_s": 0, "unknown_s": 60} and g["v"] == "v5" for g in gaps)
+    assert r["next"] == "2026-01-05T08:55:00.000Z"  # the next minute starts on the clock minute
+    from twin_metrics.dtom import check_minute  # stdlib only: the ingest endpoint accepts a gap record as written
+    check_minute(r["doc"])
+    hidden = _fs_run(page_url, f"({GAP_RUN})(true)")["out"][1:]
+    assert len(hidden) == 43 and {g["gap"] for g in hidden} == {"hidden"}
+
+
+def test_no_detection_minute_is_marked_and_stop_writes_no_gaps(page_url):
+    r = _fs_run(page_url, """()=>{window.__noSave=true;const M=__minute,T0=Date.UTC(2026,0,5,9,0,0);
+      M.run(true);M.strain.seenT=-1e12;M.reset(T0);for(let s=1;s<60;s++)M.tick(T0+s*1000);
+      const n0=M.log.length;M.tick(T0+60000);const d=M.log[n0];
+      M.run(false);const n1=M.log.length;M.tick(T0+3*3600000);   // after Stop: no catch-up records
+      return {gap:d.gap_reason,len:M.log.length-n1};}""")
+    assert r["gap"] == "no_detection"
+    assert r["len"] <= 1  # a flush of the open minute at most, never 180 gap records
+
+
+PRESENCE_RUN = """(luma)=>{window.__noSave=true;const M=__minute,F=__fatigue,S=F.strain,t0=performance.now();
+  M.run(true);M.CAMS[0].off=false;M.CAMS[0].luma=luma;M.CAMS[1].off=true;M.reset();
+  S.fat.back=.8;S.fat.neck=.8;S.sitStart=Date.now()-3600000;S.sitAcc=600;S.seatedNow=true;   // 10 min seen sitting so far
+  S.last=t0-600000;S.seenT=t0-600000;M.PRESENCE.lastT=0;M.PRESENCE.awayAcc=0;
+  const states=new Set();for(let s=599;s>=1;s--)states.add(M.presence(t0-s*1000));   // 10 min, nobody detected
+  const pres={...M.M.pres};F.compute();M.run(false);
+  return {states:[...states],back:S.fat.back,neck:S.fat.neck,sitAcc:S.sitAcc,pres};}"""
+
+
+def test_dark_room_user_present_is_unknown_fatigue_held_seated_unchanged(page_url):
+    """Bug 18: no detection in dim light = unknown: fatigue holds, seated time does not grow."""
+    r = _fs_run(page_url, f"({PRESENCE_RUN})(0.1)")
+    assert r["states"] == ["unknown"]
+    assert r["back"] > 0.79 and r["neck"] > 0.79  # held: only the one 0.5 s step of the pose itself, no 10-min rest
+    assert r["sitAcc"] == 600
+    assert r["pres"]["away"] == 0 and r["pres"]["unknown"] > 590
+
+
+def test_walking_away_in_good_light_is_away_and_fatigue_recovers(page_url):
+    """Bug 18: no detection in good light = away: fatigue rests (10 min at the 4-min time constant)."""
+    r = _fs_run(page_url, f"({PRESENCE_RUN})(0.6)")
+    assert r["states"] == ["away"]
+    assert r["back"] < 0.8 * 0.1 and r["neck"] < 0.8 * 0.1
+    assert r["sitAcc"] == 600  # away is not sitting
+    assert r["pres"]["away"] > 590
+
+
+def test_seated_time_grows_only_while_seen_sitting(page_url):
+    r = _fs_run(page_url, """()=>{window.__noSave=true;const M=__minute,S=__fatigue.strain,t0=performance.now();
+      M.run(true);M.reset();S.sitStart=Date.now();S.sitAcc=0;S.seatedNow=true;M.PRESENCE.lastT=0;
+      for(let s=120;s>=1;s--){S.seenT=t0-s*1000;M.presence(t0-s*1000);}   // seen sitting for 2 min
+      M.run(false);return S.sitAcc;}""")
+    assert 118 <= r <= 120
