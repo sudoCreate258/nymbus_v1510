@@ -58,6 +58,24 @@ bash scripts/up.sh       # build, start, migrate, seed the DEMO profile, print U
 
 First time only: `bash scripts/env-init.sh` creates `.env`.
 
+### After a reboot
+
+- `db` and `web` have `restart: unless-stopped`, so Docker (enabled at boot) brings them back on its own.
+  `docker compose stop` keeps them down until the next `up`. After pulling this change, run `docker compose up -d`
+  once so the existing containers get the restart policy.
+- dtom's server (page http://localhost:8765, phone pairing on :8443) runs as a systemd **user** service. It starts
+  when you log in and restarts if it crashes. No sudo, no system settings:
+
+```bash
+bash scripts/dtom-service.sh install     # writes ~/.config/systemd/user/nymbus-dtom.service, enables and starts it
+bash scripts/dtom-service.sh status      # also: logs (shows the phone pairing code), uninstall, print
+```
+
+  It serves the main checkout's `apps/dtom` (never a git worktree) and waits up to 60 s for a network route at login,
+  so the phone URL and certificate get the LAN address. While it runs, `apps/dtom/start.sh` is not needed (port 8765
+  is taken); `web-https` also wants port 8443, so run one at a time.
+  Minutes queued in the page survive a reboot. After reopening the page, untick and retick "send to Nymbus" to send them.
+
 ## P1: network overhead of the camera twin
 
 dtom session exports (`twin-capture-*.json`, from "Export session JSON") carry a raw network log. Keep them in `data/inbox/` (gitignored) and summarise latency, loss and data per hour by link and camera:
