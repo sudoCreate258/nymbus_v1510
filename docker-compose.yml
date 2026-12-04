@@ -12,6 +12,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped  # back after a reboot (Docker starts at boot); `docker compose stop` keeps it down
 
   web:
     build: .
@@ -31,6 +32,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
 
   # LAN HTTPS (M6), opt-in: `docker compose --profile https up -d web-https`. A TLS server (gunicorn)
   # on TWIN_HTTPS_HOST:8443 with the server certificate from scripts/lan-cert.ps1 (certs/server/,
