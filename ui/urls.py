@@ -26,6 +26,7 @@ urlpatterns = [
     path("chess/", chess_page.chess_page, name="chess"),
     path("twin/", twin_page.twin_page, name="twin"),
     path("twin/erase/", twin_page.erase_page, name="twin_erase"),
+    path("twin/insights/", twin_page.insights_page, name="twin_insights"),
     path("twin/data.json", twin_page.twin_data, name="twin_data"),
     path("statement/download/", ledger_views.statement_download, name="statement_download"),
     path("api/v0/today", views.api_today, name="api_today"),
