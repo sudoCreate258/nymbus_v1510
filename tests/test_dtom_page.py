@@ -348,7 +348,7 @@ def test_camera_tiles_fit_the_window_at_1080p(page_url):
 
 
 def _demo_visible(page):
-    return {i: page.locator(i).is_visible() for i in ("#demoBanner", "#sendNymbus", "#nymbusToken", "#phoneBox")}
+    return {i: page.locator(i).is_visible() for i in ("#demoBanner", "#sendNymbus", "#nymbusToken", "#phoneBox", "#netRow")}
 
 
 def test_demo_mode_banner_hides_nymbus_and_calls_no_api(page_url):
@@ -361,7 +361,8 @@ def test_demo_mode_banner_hides_nymbus_and_calls_no_api(page_url):
             page.goto(page_url + "/index.html?demo=1")
             page.wait_for_timeout(2500)
             v = _demo_visible(page)
-            assert v == {"#demoBanner": True, "#sendNymbus": False, "#nymbusToken": False, "#phoneBox": False}
+            assert v == {"#demoBanner": True, "#sendNymbus": False, "#nymbusToken": False, "#phoneBox": False,
+                         "#netRow": False}  # bug 22: no phone-link picker in the demo
             assert "Runs on this device. No video or data leaves your browser." in page.locator("#demoBanner").inner_text()
             assert not [u for u in seen if "127.0.0.1:8000" in u or "/api/" in urlparse(u).path]
         finally:
@@ -424,7 +425,8 @@ def test_localhost_keeps_nymbus_controls_and_no_banner(page_url):
             page.goto(page_url + "/index.html")
             page.wait_for_timeout(1500)
             v = _demo_visible(page)
-            assert v == {"#demoBanner": False, "#sendNymbus": True, "#nymbusToken": True, "#phoneBox": True}
+            assert v == {"#demoBanner": False, "#sendNymbus": True, "#nymbusToken": True, "#phoneBox": True,
+                         "#netRow": True}
         finally:
             browser.close()
 
@@ -580,9 +582,10 @@ def test_laptop_prop_stays_in_front_of_the_face(page_url):
 
 
 def test_new_minute_carries_current_version(page_url):
-    """The minute log's version value: v3 = v2 plus joint_cameras and link labels from the actual path."""
+    """The minute log's version value: v4 = v3 plus the same-position restart/cap, hip flexors capped at 100 and the
+    checked auto-scan update (051 PR B)."""
     doc = _fs_run(page_url, "()=>{window.__noSave=true;__minute.flush();return __minute.log[__minute.log.length-1];}")
-    assert doc["version"] == "v3"
+    assert doc["version"] == "v4"
     assert doc["schema"] == "nymbus.twin_minute.v1" and doc["source"] == "dtom"
 
 
@@ -694,4 +697,142 @@ def test_minute_records_joint_cameras_and_link_from_path(page_url):
     assert out["log"] == {"C": "hotspot", "D": "wifi"}   # wifi = the selector's default
     assert out["net"]["C"]["link"] == "hotspot" and out["net"]["C"]["link_src"] == "ip"
     assert out["net"]["D"]["link"] == "wifi" and out["net"]["D"]["link_src"] == "selector"
-    assert out["version"] == "v3"
+    assert out["version"] == "v4"
+
+
+# ---- 051 PR B: bugs 19-23 (synthetic values only) ----
+
+HOLD_RUN = """()=>{window.__noSave=true;const H=__hold,min=60000,out={};
+  H.strain.posStart=Date.now()-3*60*min;H.setSession(Date.now()-5*min);out.capped=H.held();     // 3 h old clock, 5 min session
+  H.setSession(Date.now());H.restart();out.atStart=H.held();
+  H.strain.posStart=Date.now()-20*min;H.setSession(Date.now()-60*min);out.before=H.held();
+  H.PHOLD.stable=null;H.PHOLD.cand=null;H.hold('sitting',0);H.hold('standing',1000);out.pending=H.held();
+  H.hold('standing',11000);out.afterSwitch=H.held();                                              // switch accepted at 10 s
+  return out;}"""
+
+
+def test_same_position_restarts_on_session_and_posture_switch(page_url):
+    """Bug 19: the hold clock restarts at Start and on a sit/stand switch; never more than this session's time."""
+    out = _fs_run(page_url, HOLD_RUN)
+    assert 4.9 < out["capped"] <= 5.01
+    assert out["atStart"] < 0.01
+    assert 19.9 < out["before"] < 20.1 and 19.9 < out["pending"] < 20.1  # a pending switch does not restart it
+    assert out["afterSwitch"] < 0.01
+
+
+def test_minute_caps_hip_flexors_at_100(page_url):
+    """Bug 20: three hours seated is 450% of the 40-min limit internally, 100 in the minute and on screen."""
+    out = _fs_run(page_url, """()=>{window.__noSave=true;const S=__small;S.strain.sitStart=Date.now()-3*3600*1000;
+      S.LOWER.pct.hipflex=450;__minute.flush();const d=__minute.log[__minute.log.length-1];
+      return {pct:d.lower_body.hip_flexor_pct,line:S.lowerLineBase()[0][0]};}""")
+    assert out["pct"] == 100
+    assert "hip flexors 100%" in out["line"] and "450" not in out["line"]
+
+
+# a synthetic two-dimensional "image" pose: side view = shoulders and hips almost on top of each other
+AUTO_RUN = """()=>{window.__noSave=true;const A=__autoscan,out={};
+  const img=(side,vis)=>Array.from({length:33},(_,i)=>{const x=[11,23].includes(i)?(side?.50:.40):[12,24].includes(i)?(side?.51:.60):.5;
+    const y=i<11?.15:i<23?.3:i<25?.6:i<29?.8:.95;return {x,y,visibility:vis(i)};});
+  const all=()=>1,noFeet=i=>[27,28,31,32].includes(i)?0:1;
+  A.setSide(-1e9);
+  out.ok=A.gate([{c:{luma:.6},img:img(true,all)}]);
+  out.dark=A.gate([{c:{luma:.2},img:img(true,all)}]);
+  out.feet=A.gate([{c:{luma:.6},img:img(true,noFeet)}]);
+  out.front=A.gate([{c:{luma:.6},img:img(false,all)}]);
+  out.phoneOnly=A.gate([{c:{},img:img(true,all)}]);
+  const DEF={pelvis:.26,shoulders:.36,torsoL:.5,torsoR:.5,uarmL:.29,uarmR:.29,farmL:.26,farmR:.26,thighL:.43,thighR:.43,shinL:.42,shinR:.42};
+  const fill=(k,n=40)=>Object.fromEntries(Object.entries(DEF).map(([b,v])=>[b,Array(n).fill(v*(k[b]||1))]));
+  // first model, left/right thighs 10% apart: rejected, no model
+  A.scan.done=false;A.scan.len={};A.AUTO.prev=null;A.AUTO.stage=fill({thighL:1.1});
+  out.firstLR=A.commit();out.doneAfterLR=A.scan.done;
+  // first model, consistent: accepted
+  A.AUTO.stage=fill({});out.first=A.commit();out.thigh0=A.boneLen('thighL');
+  // +3% everywhere: accepted, previous model kept
+  A.AUTO.stage=fill(Object.fromEntries(Object.keys(DEF).map(b=>[b,1.03])));out.small=A.commit();
+  out.hasPrev=!!A.AUTO.prev;out.thigh1=A.boneLen('thighL');
+  // both shins 10% longer (no left/right gap, but > 5% from the model): rejected, model unchanged
+  A.AUTO.stage=fill({shinL:1.1,shinR:1.1});out.big=A.commit();out.thigh2=A.boneLen('thighL');out.stageCleared=!Object.keys(A.AUTO.stage).length;
+  // roll back the accepted +3% update
+  out.undo=A.undo();out.thigh3=A.boneLen('thighL');out.undoAgain=A.undo();
+  return out;}"""
+
+
+def test_auto_scan_accepts_only_checked_updates_and_rolls_back(page_url):
+    """Bug 21: staging only in a full view, good light and a side view; reject > 5% bone change or > 8% left/right
+    gap; the model before an accepted update is kept for rollback."""
+    out = _fs_run(page_url, AUTO_RUN)
+    assert out["ok"] == ""
+    assert out["dark"] == "waiting for good light"
+    assert out["feet"] == "waiting for a full view (head to feet)"
+    assert out["front"] == "waiting for a side view"
+    assert out["phoneOnly"] == "waiting for good light"  # no light reading at all: no update
+    assert out["firstLR"]["ok"] is False and "left/right" in out["firstLR"]["why"] and out["doneAfterLR"] is False
+    assert out["first"]["ok"] is True and abs(out["thigh0"] - 0.43) < 1e-9
+    assert out["small"]["ok"] is True and out["hasPrev"] is True
+    assert out["thigh1"] > out["thigh0"]  # the accepted samples moved the median
+    assert out["big"]["ok"] is False and "shin" in out["big"]["why"] and "> 5%" in out["big"]["why"]
+    assert out["thigh2"] == out["thigh1"] and out["stageCleared"] is True
+    assert out["undo"] is True and abs(out["thigh3"] - 0.43) < 1e-9 and out["undoAgain"] is False
+
+
+INGEST = "http://127.0.0.1:8000/api/twin/minute"
+
+
+def test_token_rejected_banner_persists_with_queued_count_until_stored(page_url):
+    """Bug 23: after the first 401 a red banner says minutes are queued, not saved, with the count; it survives a
+    reload and goes away once Nymbus stores a minute."""
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            errors, answer, posts = [], {"status": 401}, []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            cors = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, X-Nymbus-Token",
+                    "Access-Control-Allow-Methods": "POST"}
+
+            def route(r):
+                if r.request.url == INGEST:
+                    if r.request.method == "OPTIONS":
+                        return r.fulfill(status=204, headers=cors)
+                    posts.append(r.request.headers.get("x-nymbus-token"))
+                    return r.fulfill(status=answer["status"], headers=cors, json={})
+                return r.continue_() if r.request.url.startswith(page_url) else r.abort()
+
+            page.route("**/*", route)
+            page.goto(page_url + "/index.html")
+            assert page.locator("#tokenBanner").is_visible() is False
+            page.evaluate("""()=>{localStorage.setItem('nymbus.token','synthetic-wrong-token');
+              for(let i=0;i<3;i++)__send.queue.push({schema:'nymbus.twin_minute.v1',source:'dtom',synthetic:i});}""")
+            page.evaluate("__send.send()")
+            page.wait_for_function("!document.getElementById('tokenBanner').hidden")
+            text = page.inner_text("#tokenBanner")
+            assert "Nymbus rejected the token — minutes are queued, not saved" in text and "3 queued" in text
+            assert posts == ["synthetic-wrong-token"]  # stops at the first 401
+            page.reload()
+            page.wait_for_function("!document.getElementById('tokenBanner').hidden")
+            assert "3 queued" in page.inner_text("#tokenBanner")
+            answer["status"] = 201
+            page.evaluate("__send.send()")
+            page.wait_for_function("document.getElementById('tokenBanner').hidden")
+            assert page.evaluate("__send.queue.length") == 0 and page.evaluate("__send.rejected()") is False
+            page.reload()
+            page.wait_for_timeout(500)
+            assert page.locator("#tokenBanner").is_visible() is False
+            assert errors == []
+        finally:
+            browser.close()
+
+
+def test_demo_never_shows_the_token_banner(page_url):
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(page_url) else r.abort())
+            page.goto(page_url + "/index.html")
+            page.evaluate("localStorage.setItem('nymbus.tokenRejected','1')")
+            page.goto(page_url + "/index.html?demo=1")
+            page.wait_for_timeout(500)
+            assert page.locator("#tokenBanner").is_visible() is False
+        finally:
+            browser.close()

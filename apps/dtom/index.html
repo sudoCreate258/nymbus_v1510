@@ -58,7 +58,8 @@
 var DEMO=!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)||/[?&]demo=1(&|$)/.test(location.search);
 if(DEMO){document.documentElement.classList.add('demo');document.getElementById('demoBanner').hidden=false;}
 </script>
-<style>.demo #sendRow,.demo #phoneBox,.demo .cams .ptile{display:none!important}</style>
+<style>.demo #sendRow,.demo #phoneBox,.demo #netRow,.demo #tokenBanner,.demo .cams .ptile{display:none!important}</style>
+<div id="tokenBanner" role="alert" hidden style="background:#4a1212;border-bottom:2px solid #ff6b6b;color:#ffd9d9;padding:8px 14px;font:bold 15px system-ui">Nymbus rejected the token — minutes are queued, not saved · <span id="tokenQueued">0</span> queued · paste the token from .env into “paste ingest token once”</div>
 <div id="driveBar" style="display:none;position:fixed;left:0;right:0;top:0;z-index:9998;background:#1b2a1b;border-bottom:1px solid #3a5a3a;padding:10px 14px;font:15px system-ui;color:#cfe8cf;gap:12px;align-items:center;flex-wrap:wrap">
   <b>Drive setup (parked):</b> <span id="driveCheck">check both camera pictures show your skeleton</span>
   <button id="driveUpright">Sit tall against the seat, press: set upright (3 s)</button>
@@ -127,6 +128,7 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
     <div class="row"><span class="muted">View</span>
       <button data-view="front">Front</button><button data-view="quarter">3/4</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="top">Top</button><button id="resetView">Reset view</button>
       <button id="forgetBtn" title="clears the scan and leg memory saved in this browser">Forget saved scan</button>
+      <button id="scanUndo" disabled title="go back to the body model from before the last accepted auto-scan update">Undo auto update</button>
       <span class="muted" id="saveInfo"></span></div>
     <div class="row muted">Drag to orbit and tilt · wheel or pinch to zoom · double-click / double-tap to reset view · orange = joints moving now · green ring = calibrated joint · dim/dashed = remembered (not seen right now)</div>
     <div class="row">
@@ -166,7 +168,7 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
       <div class="cam"><video id="vB" playsinline muted></video><canvas class="ov" id="ovB"></canvas><span class="tag" id="tagB">Camera B</span></div>
     </div>
     <div id="camTips" style="margin:6px 0;line-height:1.5"></div>
-    <div class="row muted"><label>phone link (for the network study) <select id="netLink"><option value="usb-adb">USB, adb reverse (T1)</option><option value="usb-tether">USB tether (T2)</option><option value="wifi" selected>Wi-Fi (T3)</option><option value="hotspot">mobile hotspot (T4)</option><option value="cloud">cloud relay (T5)</option></select></label></div>
+    <div class="row muted" id="netRow"><label>phone link (for the network study) <select id="netLink"><option value="usb-adb">USB, adb reverse (T1)</option><option value="usb-tether">USB tether (T2)</option><option value="wifi" selected>Wi-Fi (T3)</option><option value="hotspot">mobile hotspot (T4)</option><option value="cloud">cloud relay (T5)</option></select></label></div>
     <div class="row muted" id="phoneBox">Phone cameras: start the page with start.bat (Windows) or start.sh (Linux/macOS) to enable pairing.</div>
     <div class="status" id="status">Pick two different cameras, then Start.</div>
     <div class="row" style="gap:16px">
@@ -368,6 +370,10 @@ function fatigueStep(fat,f,dt){
   if(f>FATIGUE.REST_LOAD)return Math.min(FATIGUE.CAP,fat+dt*FATIGUE.BUILD_RATE/(14.86*Math.pow(f,-1.83)));
   return fat*Math.exp(-dt/FATIGUE.RECOVER_S);}
 const strain={pct:{neck:0,back:0,shL:0,shR:0},nm:{},dose:{neck:0,back:0,shL:0,shR:0},fat:{neck:0,back:0,shL:0,shR:0},last:0,sitStart:0,standT:0,posStart:Date.now(),prevM:null};
+// bug 19: the same-position clock restarts when tracking starts and on a sit/stand switch; it never counts time before this session
+let sessionStart=0;
+function heldMin(){const now=Date.now(),from=Math.max(strain.posStart,sessionStart||now);return Math.max(0,(now-from)/60000);}
+function restartHold(){strain.posStart=Date.now();strain.prevM=null;}
 function sawPerson(t){strain.seenT=Math.max(strain.seenT||0,t??performance.now());}   // any camera found a body or a face
 function computeStrain(M){
   const kg=parseFloat($('massKg').value)||98,G=9.81,fwd=M.fwd||{x:0,y:0,z:-1},now=performance.now();
@@ -440,7 +446,7 @@ const dur=sec=>sec<60?`${Math.round(sec)} s`:`${Math.round(sec/60)} min`;   // n
 function lowerLine(){const lu=LOWER.lumbar,pre=lu.state?[[`low back ${lu.state==='slumped'?'slumped (hips slid forward, back rounding)':'rounded forward over the hips'} for ${dur(lu.s)} — ${lu.state==='slumped'?'slide hips back to the backrest, sit tall':'sit back, bring the work closer'}`,lu.s>=300?'rgba(255,110,100,.95)':'rgba(255,179,71,.95)']]:[];
   return [...pre,...lowerLineBase()];}
 function lowerLineBase(){const p=LOWER.pct,fm=v=>v==null?'–':Math.min(999,Math.round(v))+'%',calfTxt=p.calf==null?'unseen':Math.min(100,Math.round(p.calf))+'%',mx=Math.max(p.hipflex,p.calf||0,p.knee,p.hang,p.ham);
-  const out=[[`lower body (time in position, % of limit): hip flexors ${fm(p.hipflex)} · calves ${calfTxt} · hamstrings ${fm(p.ham)} · knees locked ${fm(p.knee)} · hip hang ${fm(p.hang)}`,mx>=100?'rgba(255,110,100,.95)':mx>=60?'rgba(255,179,71,.95)':'rgba(126,217,87,.9)']];
+  const out=[[`lower body (time in position, % of limit): hip flexors ${Math.min(100,Math.round(p.hipflex))}% · calves ${calfTxt} · hamstrings ${fm(p.ham)} · knees locked ${fm(p.knee)} · hip hang ${fm(p.hang)}`,mx>=100?'rgba(255,110,100,.95)':mx>=60?'rgba(255,179,71,.95)':'rgba(126,217,87,.9)']];
   if(p.calf>=100)out.push(['calves have not moved in 30 min — ankle circles or a short walk (circulation)','rgba(255,110,100,.95)']);
   if(p.knee>=100)out.push(['knees locked while standing — soften them slightly and shift your weight','rgba(255,110,100,.95)']);
   if(p.hang>=100)out.push(['hanging on one hip — weight even on both feet','rgba(255,110,100,.95)']);
@@ -664,7 +670,7 @@ function strainLines(){
   const ft=strain.fat,fmax=Math.max(ft.neck,ft.back,ft.shL,ft.shR),fp=v=>Math.round(100*Math.min(1,v))+'%';
   if(fmax>.1)out.push([`fatigue from holding (load × time): neck ${fp(ft.neck)} · low back ${fp(ft.back)} · shoulders ${fp(ft.shL)}/${fp(ft.shR)}`,fmax>.6?'rgba(255,110,100,.95)':fmax>.3?'rgba(255,179,71,.95)':'rgba(126,217,87,.9)']);
   if(fmax>.6){const k=Object.entries(ft).sort((a,b)=>b[1]-a[1])[0][0];out.push([`${{neck:'neck',back:'low back',shL:'left shoulder',shR:'right shoulder'}[k]} has held its load a long time — move or take a 1-minute break`,'rgba(255,110,100,.95)']);}
-  const held=(Date.now()-strain.posStart)/60000;if(held>=10)out.push([`same position ${held.toFixed(0)} min`,held>=25?'rgba(255,179,71,.95)':'rgba(238,243,238,.6)']);
+  const held=heldMin();if(held>=10)out.push([`same position ${held.toFixed(0)} min`,held>=25?'rgba(255,179,71,.95)':'rgba(238,243,238,.6)']);
   const sit=strain.sitStart?(Date.now()-strain.sitStart)/60000:0;
   const stood=strain.standStart?(Date.now()-strain.standStart)/60000:0;
   if(stood>=45)out.push([`standing ${stood.toFixed(0)} min — shift weight, walk a minute, or sit for a while`,'rgba(255,179,71,.95)']);
@@ -809,7 +815,7 @@ function tickMinute(){
     if(scan.done&&shadow.ready&&strain.last&&now-strain.last<1000){
       for(const k of REG){if((k==='neck'||k==='back')&&strain.noSide)continue;   // no side view: stays null, never 0
         const v=strain.pct[k];MINUTE.sum[k]+=v;MINUTE.n[k]++;MINUTE.max[k]=Math.max(MINUTE.max[k]??0,v);MINUTE.fat[k]=Math.max(MINUTE.fat[k]??0,100*Math.min(1,strain.fat[k]));}
-      MINUTE.samePos=Math.max(MINUTE.samePos??0,(Date.now()-strain.posStart)/60000);}
+      MINUTE.samePos=Math.max(MINUTE.samePos??0,heldMin());}
     if(now-FACE.t<1000){MINUTE.faceN++;MINUTE.brow+=FACE.brow;MINUTE.pitch+=FACE.pitch-FACE.level;MINUTE.look[FACE.look==='screen'?'screen':FACE.look==='down'?'down':'away']+=dt;}
     if(actv()!=='driving')for(const u of lastUsing)if(u in MINUTE.using)MINUTE.using[u]+=dt;
     stretchTick(dt);if(actv()==='driving')MINUTE.drove=true;}
@@ -821,7 +827,9 @@ const saveQueue=()=>{try{localStorage.setItem('nymbus.queue',JSON.stringify(nyQu
 // v1: fatigue rests only while no camera sees you, 10 s sit/stand hold, drive-mode legs reset, seat marker expiry
 // v2: with the knees unseen, sit/stand from head height vs the face camera's standing eye height
 // v3: joint_cameras (cameras whose joints went into the body); net link label from the phone's actual address, selector only as fallback (link_src)
-const MINUTE_VERSION='v3';
+// v4: same_position_max_min restarts at session start and on a sit/stand switch, never more than the time tracked this session;
+//     hip_flexor_pct capped at 100; the body model (bone lengths behind the loads) changes only through a checked auto-scan update
+const MINUTE_VERSION='v4';
 function flushMinute(){
   const M=MINUTE,r=v=>v==null?null:Math.round(v*10)/10,lookT=M.look.screen+M.look.down+M.look.away,fs=M.faceN>0;
   const doc={schema:'nymbus.twin_minute.v1',t_start:M.start.toISOString(),t_end:new Date(Date.now()).toISOString(),source:'dtom',version:MINUTE_VERSION,
@@ -834,14 +842,14 @@ function flushMinute(){
       looking_pct:Object.fromEntries(['screen','down','away'].map(k=>[k,lookT?Math.round(100*M.look[k]/lookT):null])),head_pitch_avg:fs?r(M.pitch/M.faceN):null},
     using_s:{laptop:Math.round(M.using.laptop),phone:Math.round(M.using.phone)},events:M.events,
     activity:M.drove?'driving':actv(),relief:M.relief||[],net:netMinute(),free_stretch:M.free_stretch||null,
-    lower_body:{seated_min:strain.sitStart?Math.round((Date.now()-strain.sitStart)/6000)/10:0,hip_flexor_pct:Math.round(LOWER.pct.hipflex),legs_still_pct:LOWER.pct.calf==null?null:Math.round(LOWER.pct.calf),
+    lower_body:{seated_min:strain.sitStart?Math.round((Date.now()-strain.sitStart)/6000)/10:0,hip_flexor_pct:Math.min(100,Math.round(LOWER.pct.hipflex)),legs_still_pct:LOWER.pct.calf==null?null:Math.round(LOWER.pct.calf),
       knees_locked_s:Math.round(LOWER.m.knee_locked_s),hip_hang_s:Math.round(LOWER.m.hip_hang_s),slumped_s:Math.round(LOWER.m.slumped_s||0),rounded_s:Math.round(LOWER.m.rounded_s||0)},stretch_s:{knee:Math.round(STRETCH.m.knee),elbow:Math.round(STRETCH.m.elbow),neck:Math.round(STRETCH.m.neck)}};
   if(M.drove&&DRIVE.m){doc.drive={...DRIVE.m,max_glance_s:+DRIVE.m.max_glance_s.toFixed(1),offroad_s:Math.round(DRIVE.m.offroad_s)};DRIVE.m=driveZero();}
   STRETCH.m={knee:0,elbow:0,neck:0};LOWER.m={knee_locked_s:0,hip_hang_s:0};
   MINLOG.push(doc);if(MINLOG.length>240)MINLOG.shift();
   const hadFrames=M.frames>0;resetMinute();
   if(DEMO||!hadFrames||!$('sendNymbus').checked)return;
-  nyQueue.push(doc);while(nyQueue.length>240)nyQueue.shift();saveQueue();sendQueue();
+  nyQueue.push(doc);while(nyQueue.length>240)nyQueue.shift();saveQueue();showBanner();sendQueue();
 }
 async function sendQueue(){
   if(DEMO||nyBusy)return;const tok=(()=>{try{return localStorage.getItem('nymbus.token')||'';}catch(e){return '';}})();
@@ -850,14 +858,18 @@ async function sendQueue(){
   try{while(nyQueue.length){let res;
       try{res=await fetch(NYMBUS_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Nymbus-Token':tok},body:JSON.stringify(nyQueue[0])});}
       catch(e){nyLast='Nymbus not reachable — will retry next minute';break;}
-      if(res.status===201||res.status===200){nyQueue.shift();nySent++;nyLast=`stored ✓ ${new Date().toLocaleTimeString()}`;}
+      if(res.status===201||res.status===200){nyQueue.shift();nySent++;nyLast=`stored ✓ ${new Date().toLocaleTimeString()}`;setTokenRejected(false);}
       else if(res.status===409||res.status===400||res.status===413){const t=await res.text().catch(()=>'');nyQueue.shift();nyLast=`minute rejected (${res.status}) ${t.slice(0,120)}`;}
-      else if(res.status===401){nyLast='token rejected — paste the token from .env again';break;}
+      else if(res.status===401){nyLast='token rejected — paste the token from .env again';setTokenRejected(true);break;}
       else if(res.status===503){nyLast='Nymbus has no token set — add DTOM_INGEST_TOKEN to .env and restart';break;}
       else{nyLast=`Nymbus answered ${res.status} — will retry`;break;}}
   }finally{nyBusy=false;saveQueue();showSend();}
 }
-function showSend(){const el=$('sendState');if(!el)return;el.textContent=`${nySent} sent · ${nyQueue.length} waiting · ${nyLast}`;
+// bug 23: after the first 401 a red banner stays up (also across reloads) with the queued count, until Nymbus stores a minute again
+let nyRejected=(()=>{try{return localStorage.getItem('nymbus.tokenRejected')==='1';}catch(e){return false;}})();
+function setTokenRejected(v){nyRejected=!!v;try{if(v)localStorage.setItem('nymbus.tokenRejected','1');else localStorage.removeItem('nymbus.tokenRejected');}catch(e){}}
+function showBanner(){const b=$('tokenBanner');if(!b)return;b.hidden=DEMO||!nyRejected;$('tokenQueued').textContent=nyQueue.length;}
+function showSend(){showBanner();const el=$('sendState');if(!el)return;el.textContent=`${nySent} sent · ${nyQueue.length} waiting · ${nyLast}`;
   el.style.color=nyLast.startsWith('stored')?'var(--accent)':nyLast?'var(--hot)':'';}
 async function makeDetector(){
   try{const fs=await vision.FilesetResolver.forVisionTasks(MP.wasm);
@@ -920,7 +932,7 @@ async function start(){
     }
     faceLM=await makeFace();
     $('modelState').textContent='model: ready';
-    running=true; $('scanBtn').disabled=false; $('stopBtn').disabled=false; $('calBtn').disabled=false; $('afterBtn').disabled=false; $('seatBtn').disabled=false;
+    running=true; sessionStart=Date.now(); restartHold(); $('scanBtn').disabled=false; $('stopBtn').disabled=false; $('calBtn').disabled=false; $('afterBtn').disabled=false; $('seatBtn').disabled=false;
     status('Tracking. Stand so at least one camera sees you head to feet.','ok'); requestAnimationFrame(loop);
   }catch(e){
     $('startBtn').disabled=false;
@@ -1110,7 +1122,7 @@ function postureHold(raw,now){const H=PHOLD;
   if(raw!=='sitting'&&raw!=='standing')return raw;           // '–' / 'moving': shown as is, the pending switch keeps its clock
   if(H.stable==null||raw===H.stable){H.stable=raw;H.cand=null;return raw;}
   if(H.cand!==raw){H.cand=raw;H.candT=now;}
-  if(now-H.candT>=POSTURE_HOLD_MS){H.stable=raw;H.cand=null;}
+  if(now-H.candT>=POSTURE_HOLD_MS){H.stable=raw;H.cand=null;restartHold();}   // bug 19: a new posture is a new position
   return H.stable;}
 function renderPosture(f){
   const hip=[f['L hip'],f['R hip']].filter(v=>v!=null),knee=[f['L knee'],f['R knee']].filter(v=>v!=null);
@@ -1250,7 +1262,41 @@ function sideOn(img){const sh=Math.abs(img[11].x-img[12].x),hp=Math.abs(img[23].
   tl=Math.hypot((img[11].x+img[12].x)/2-(img[23].x+img[24].x)/2,(img[11].y+img[12].y)/2-(img[23].y+img[24].y)/2)||1;return Math.max(sh,hp)<.45*tl;}
 // background scan: learns from every clear view (any posture, any camera), no button needed
 const CORE=['pelvis','shoulders','torsoL','torsoR','uarmL','uarmR','farmL','farmR','thighL','thighR','shinL','shinR'];
+// bug 21: auto scan never edits the body model frame by frame. It collects into a stage only while it sees you head to feet,
+// in good light, with a side view; once every core bone has 30 samples the update is checked as a whole and either accepted
+// (the model before it is kept for "Undo auto update") or rejected: any bone changing > 5%, or a left/right gap > 8%.
+const AUTO={stage:{},prev:null,last:null,gate:''},AUTO_MIN=30,AUTO_MAX_CHANGE=.05,AUTO_MAX_LR=.08;
+const LR_PAIRS=[['torsoL','torsoR'],['uarmL','uarmR'],['farmL','farmR'],['thighL','thighR'],['shinL','shinR'],['footL','footR']];
+function autoGate(views){
+  const seen=i=>views.some(v=>(v.img[i].visibility??0)>.5);
+  if(!views.length||Object.values(WALK_PARTS).some(ids=>!ids.some(seen)))return 'waiting for a full view (head to feet)';
+  const lit=views.map(v=>v.c?.luma).filter(l=>l!=null);   // phone cameras send joints only: no light reading
+  if(!lit.length||lit.some(l=>l<.4||l>.85))return 'waiting for good light';
+  if(!views.some(v=>sideOn(v.img))&&!sideFresh())return 'waiting for a side view';
+  return '';}
+function autoCheck(stage){
+  const cand={};for(const b in stage){const m=median(stage[b]);if(m!=null)cand[b]=m;}
+  for(const [l,r] of LR_PAIRS){if(cand[l]==null||cand[r]==null)continue;const gap=Math.abs(cand[l]-cand[r])/Math.max(cand[l],cand[r]);
+    if(gap>AUTO_MAX_LR)return {ok:false,why:`${l.slice(0,-1)} left/right differ ${Math.round(100*gap)}% (> 8%)`};}
+  if(scan.done)for(const b in cand){const cur=median(scan.len[b]);if(cur==null)continue;const ch=Math.abs(cand[b]-cur)/cur;
+    if(ch>AUTO_MAX_CHANGE)return {ok:false,why:`${b} would change ${Math.round(100*ch)}% (> 5%)`};}
+  return {ok:true,cand};}
+const lenCopy=len=>Object.fromEntries(Object.entries(len).map(([b,a])=>[b,a.slice()]));
+function clearMed(){for(const k in medCache)delete medCache[k];}
+function autoCommit(){
+  const r=autoCheck(AUTO.stage),t=new Date(Date.now()).toISOString();
+  if(r.ok){AUTO.prev={done:scan.done,len:lenCopy(scan.len)};
+    for(const b in AUTO.stage){const a=scan.len[b]||(scan.len[b]=[]);a.push(...AUTO.stage[b]);if(a.length>1500)a.splice(0,a.length-1500);}
+    scan.done=true;clearMed();}
+  AUTO.last={ok:r.ok,why:r.ok?'':r.why,t};AUTO.stage={};
+  const u=$('scanUndo');if(u)u.disabled=!AUTO.prev;
+  return AUTO.last;}
+function autoUndo(){if(!AUTO.prev)return false;scan.done=AUTO.prev.done;scan.len=lenCopy(AUTO.prev.len);AUTO.prev=null;clearMed();
+  AUTO.last={ok:false,why:'undone',t:new Date(Date.now()).toISOString()};const u=$('scanUndo');if(u)u.disabled=true;
+  $('scanInfo').textContent='Auto update undone · body model as before';return true;}
 function passiveScan(views,fused){
+  AUTO.gate=autoGate(views);
+  if(AUTO.gate){if(frame%30===0)$('scanInfo').textContent=`Auto scan paused · ${AUTO.gate}`+(AUTO.last&&!AUTO.last.ok&&AUTO.last.why!=='undone'?` · last update rejected: ${AUTO.last.why}`:'');return;}
   for(const v of views){
     const W=v.world,V=i=>v.img[i].visibility??1;
     const hd=sub(W[23],W[24]),face=Math.round(Math.atan2(hd[2],hd[0])/(Math.PI/4));   // which way you face, in 45° buckets
@@ -1259,15 +1305,17 @@ function passiveScan(views,fused){
     for(const [b,[i,j]] of Object.entries(BONE_DEF)){
       const pj=j==='sh'?sh:W[j],vj=j==='sh'?Math.min(V(11),V(12)):V(j);
       if((b==='pelvis'||b==='shoulders')&&sideOn(v.img))continue;
-      if(V(i)>.85&&vj>.85){const a=scan.len[b]||(scan.len[b]=[]);a.push(d3(W[i],pj));if(a.length>1500)a.shift();}
+      if(V(i)>.85&&vj>.85){const a=AUTO.stage[b]||(AUTO.stage[b]=[]);a.push(d3(W[i],pj));if(a.length>1500)a.shift();}
     }
     for(let i=0;i<33;i++){const vi=V(i);if(vi>.8){scan.cov[i]=Math.min(1,scan.cov[i]+0.002*vi);scan.seen[i].add(tag);}}
   }
   for(const n in fused){const a=fused[n];if(a==null)continue;const r=scan.rom[n]||(scan.rom[n]={min:a,max:a});r.min=Math.min(r.min,a);r.max=Math.max(r.max,a);}
-  const ready=CORE.filter(b=>(scan.len[b]?.length||0)>=30).length;
-  if(!scan.done&&ready===CORE.length){scan.done=true;$('scanBtn').textContent='Guided re-scan (optional)';$('twinView').value='puppet';}
-  if(frame%30===0)$('scanInfo').textContent=scan.done?`Auto scan · coverage ${Math.round(100*coverage().overall)}% · ${gapText()}`
-    :`Auto scan learning · ${ready}/${CORE.length} body segments measured — move around, stand up once, sit back down`;
+  const ready=CORE.filter(b=>(AUTO.stage[b]?.length||0)>=AUTO_MIN).length;
+  if(ready===CORE.length){const was=scan.done,res=autoCommit();
+    if(res.ok&&!was){$('scanBtn').textContent='Guided re-scan (optional)';$('twinView').value='puppet';}}
+  if(frame%30===0)$('scanInfo').textContent=(scan.done?`Auto scan · coverage ${Math.round(100*coverage().overall)}% · ${gapText()}`
+    :`Auto scan learning · ${ready}/${CORE.length} body segments measured — move around, stand up once, sit back down`)
+    +(AUTO.last?(AUTO.last.ok?' · last update accepted':AUTO.last.why==='undone'?'':` · last update rejected: ${AUTO.last.why}`):'');
 }
 const REGIONS={head:[0,7,8],shoulders:[11,12],'left arm':[13,15],'right arm':[14,16],hips:[23,24],'left leg':[25,27,31],'right leg':[26,28,32]};
 function jointCov(i){return 0.5*scan.cov[i]+0.5*Math.min(1,scan.seen[i].size/5);}
@@ -2015,7 +2063,8 @@ function saveState(){if(window.__noSave)return;try{
   const len={};for(const b in scan.len)len[b]=scan.len[b].slice(-400);
   const set={};for(const id of SETTINGS){const e=$(id);set[id]=e.type==='checkbox'?e.checked:e.value;}
   localStorage.setItem(SAVE_KEY,JSON.stringify({v:3,faceLevel:FACE.level,savedAt:Date.now(),running,stopped:userStopped,yaw,pitch,legMem,seat:shadow.seat,standing,set,
-    scan:{done:scan.done,len,cov:scan.cov,seen:scan.seen.map(x=>[...x]),rom:scan.rom}}));
+    scan:{done:scan.done,len,cov:scan.cov,seen:scan.seen.map(x=>[...x]),rom:scan.rom,
+      prev:AUTO.prev?{done:AUTO.prev.done,len:Object.fromEntries(Object.entries(AUTO.prev.len).map(([b,a])=>[b,a.slice(-400)]))}:null}}));
   $('saveInfo').textContent='saved in this browser '+new Date().toLocaleTimeString();
 }catch(e){}}
 function loadState(){try{
@@ -2024,7 +2073,8 @@ function loadState(){try{
   if($('activity').value==='driving'){$('activity').value='auto';$('legsHidden').value='auto';}   /* drive mode (and its seated-legs assumption) never survives a reload */
   document.body.classList.toggle('showcams',$('showCams').checked);
   if(d.scan){scan.done=d.scan.done;scan.len=d.scan.len||{};if((d.v||1)<2){delete scan.len.pelvis;delete scan.len.shoulders;}scan.cov=d.scan.cov||scan.cov;scan.seen=(d.scan.seen||[]).map(a=>new Set(a));
-    while(scan.seen.length<33)scan.seen.push(new Set());scan.rom=d.scan.rom||{};}
+    while(scan.seen.length<33)scan.seen.push(new Set());scan.rom=d.scan.rom||{};
+    AUTO.prev=d.scan.prev&&d.scan.prev.len?{done:!!d.scan.prev.done,len:d.scan.prev.len}:null;$('scanUndo').disabled=!AUTO.prev;}
   if(d.faceLevel!=null){FACE.level=d.faceLevel;}legMem=d.legMem||{};shadow.seat=d.seat||null;standing=d.standing||null;if(d.yaw!=null){yaw=d.yaw;pitch=d.pitch;}
   if(scan.done){$('scanBtn').textContent='Re-scan body (adds to saved)';$('scanInfo').textContent='Saved scan loaded · coverage '+Math.round(100*coverage().overall)+'%';}
   seatExpire();if(shadow.seat)$('seatBtn').textContent='Seat marked ✓';
@@ -2032,7 +2082,9 @@ function loadState(){try{
 }catch(e){return null;}}
 $('forgetBtn').onclick=()=>{try{localStorage.removeItem(SAVE_KEY);}catch(e){}
   Object.assign(scan,{done:false,len:{},cov:new Array(33).fill(0),seen:Array.from({length:33},()=>new Set()),rom:{}});legMem={};
+  Object.assign(AUTO,{stage:{},prev:null,last:null});clearMed();$('scanUndo').disabled=true;
   $('scanBtn').textContent='Start body scan (~40 s)';$('scanInfo').textContent='Scan: not started';$('saveInfo').textContent='saved scan cleared';};
+$('scanUndo').onclick=()=>{if(autoUndo())saveState();};
 setInterval(saveState,5000);addEventListener('beforeunload',saveState);
 // when Claude updates index.html, reload by itself (scan + settings survive via the save above)
 let pageSig=null;
@@ -2049,6 +2101,9 @@ window.__standEye={get:()=>STANDEYE,set:v=>{STANDEYE=v;saveStandEye();},from:sta
 window.__fatigue={step:fatigueStep,FATIGUE,strain,seen:sawPerson,compute:()=>computeStrain(bodyModel())};   // test hook: drive the load x time model
 window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
 window.__laptopTop=laptopTop;   // test hook: laptop prop placement
+window.__autoscan={AUTO,scan,gate:autoGate,check:autoCheck,commit:autoCommit,undo:autoUndo,boneLen,CORE,setSide:t=>{lastSide=t;}};   // test hook: bug 21
+window.__hold={held:heldMin,restart:restartHold,strain,setSession:t=>{sessionStart=t;},hold:postureHold,PHOLD};   // test hook: bug 19
+window.__send={queue:nyQueue,send:sendQueue,show:showSend,rejected:()=>nyRejected};   // test hook: bug 23
 window.__benchDraw=n=>{const t=performance.now();for(let i=0;i<n;i++)drawBody();return (performance.now()-t)/n;};
 $('recPose').onclick=recordPose;
 try{if(localStorage.getItem('nymbus.token'))$('nymbusToken').placeholder='token saved ✓ (paste to replace)';}catch(e){}
@@ -2056,6 +2111,7 @@ $('nymbusToken').onchange=()=>{const v=$('nymbusToken').value.trim().replace(/^D
   try{localStorage.setItem('nymbus.token',v);}catch(e){}$('nymbusToken').value='';$('nymbusToken').placeholder='token saved ✓ (paste to replace)';sendQueue();};
 if(DEMO){$('sendNymbus').checked=false;$('sendNymbus').disabled=true;$('nymbusToken').disabled=true;}
 $('sendNymbus').onchange=()=>{if($('sendNymbus').checked)sendQueue();showSend();};
+showSend();   // bug 23: a token rejected before a reload still shows its banner and queued count
 $('faceLevel').onclick=()=>{if(performance.now()-FACE.t>1000){$('faceLevel').textContent='face not visible — try again';return;}FACE.level=FACE.pitch;$('faceLevel').textContent=`Level set ✓ (laptop camera tilt ≈ ${Math.abs(FACE.level).toFixed(0)}°)`;saveState();};
 $('startBtn').onclick=start;$('stopBtn').onclick=stop;$('calBtn').onclick=()=>calScan('standing');$('afterBtn').onclick=()=>calScan('after');
 $('exportBtn').onclick=exportJSON;$('showCams').onchange=e=>document.body.classList.toggle('showcams',e.target.checked);
