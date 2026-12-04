@@ -1,0 +1,31 @@
+{% extends "ui/base.html" %}
+{% block title %}dtom insights {{ day|date:"Y-m-d" }} - Twin{% endblock %}
+{% block content %}
+<h1>Compared with your usual: {{ day|date:"Y-m-d" }}</h1>
+<p class="msg msg-warning" role="note"><strong>Hypotheses from your own camera estimates, not a diagnosis or a clinical measurement.</strong>
+Each region is compared only with your own earlier days, in the same activity.</p>
+<p><a href="?day={{ prev|date:'Y-m-d' }}">Previous day</a> · <a href="?day={{ next|date:'Y-m-d' }}">Next day</a> · <a href="{% url 'ui:twin' %}?day={{ day|date:'Y-m-d' }}">Back to the day</a></p>
+<ul id="insights-baselines">
+  <li>Load regions (neck, back, shoulders; dtom minutes {{ r.groups.load.versions }}): {% if r.groups.load.forming %}<strong>baseline forming: {{ r.groups.load.baseline_days }} of {{ r.needed_days }} days.</strong>{% else %}baseline from {{ r.groups.load.baseline_days }} earlier days.{% endif %}</li>
+  <li>Seated time and lower body (hip flexors, calves, lumbar; dtom minutes {{ r.groups.seated.versions }}): {% if r.groups.seated.forming %}<strong>baseline forming: {{ r.groups.seated.baseline_days }} of {{ r.needed_days }} days.</strong>{% else %}baseline from {{ r.groups.seated.baseline_days }} earlier days.{% endif %}</li>
+</ul>
+{% if r.forming %}
+<p id="insights-forming">Nothing is compared until {{ r.needed_days }} earlier days have measured minutes.</p>
+{% else %}
+<div class="table-wrap">
+<table id="insights-table">
+  <caption>Per region and activity (only regions whose baseline has formed)</caption>
+  <thead><tr><th scope="col">Region</th><th scope="col">Activity</th><th scope="col">Today (median)</th><th scope="col">Your usual (median)</th><th scope="col">Minutes above usual</th><th scope="col">Hypothesis</th></tr></thead>
+  <tbody>{% for row in r.rows %}
+  <tr><td>{{ row.label }} <span class="note">({{ row.versions }})</span></td><td>{{ row.activity }}</td><td>{{ row.today_median|floatformat:1 }} ({{ row.today_minutes }} min)</td>
+    <td>{% if row.baseline %}{{ row.baseline.median|floatformat:1 }} ({{ row.baseline.minutes }} min, {{ row.baseline.days }} days){% else %}–{% endif %}</td>
+    <td>{% if row.limit is not None %}{{ row.minutes_above }} (longest {{ row.longest_run }}){% else %}{{ row.note }}{% endif %}</td>
+    <td>{% if row.flag %}<strong>{{ row.flag.label }}:</strong> {{ row.flag.text }}. Evidence: {{ row.flag.evidence.minutes_above }} minutes above, baseline {{ row.flag.evidence.baseline_minutes }} minutes over {{ row.flag.evidence.baseline_days }} days, {{ row.flag.evidence.relief_events_today }} relief moves today.{% else %}–{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="6">No measured minutes on this day.</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+{% endif %}
+<p class="note">Rule (draft 028, not tuned yet): above usual = above your median + {{ r.rule.spreads }} spreads for {{ r.rule.run_min }}+ minutes in a row.
+{% if r.other_version_minutes %}{{ r.other_version_minutes }} minutes from dtom versions that are not comparable are left out.{% endif %}
+{% if r.gap_minutes %}{{ r.gap_minutes }} records were not measured (page hidden, stopped or nobody found) and are left out.{% endif %}</p>
+{% endblock %}

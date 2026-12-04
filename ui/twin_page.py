@@ -161,3 +161,29 @@ def twin_page(request):
         return render(request, "ui/twin.html", _context(
             contributor, v=day_view(contributor, day), prev=day - datetime.timedelta(days=1),
             next=day + datetime.timedelta(days=1), region_labels=[REGION_LABELS[r] for r in REGIONS]))
+
+
+@login_required
+@require_GET
+def insights_page(request):
+    """GET /twin/insights/?day=YYYY-MM-DD (028 Part C v0): the day against the owner's own baseline per region and
+    activity. Read-only; "hypothesis" wording; nothing compared until the baseline has formed."""
+    from twin_metrics.insights import WINDOW_DAYS, insights
+
+    from .views import _context
+
+    contributor = contributor_for(request.user)
+    tz = contributor.tzinfo
+    today = timezone.now().astimezone(tz).date()
+    try:
+        day = datetime.date.fromisoformat(request.GET.get("day", ""))
+    except ValueError:
+        day = today
+    start = datetime.datetime.combine(day - datetime.timedelta(days=WINDOW_DAYS), datetime.time(0), tzinfo=tz)
+    end = datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time(0), tzinfo=tz)
+    docs = [m.data for m in TwinMinute.objects.current().filter(contributor=contributor, t_start__gte=start,
+                                                                 t_start__lt=end).order_by("t_start")]
+    with timezone.override(tz):
+        return render(request, "ui/twin_insights.html", _context(
+            contributor, day=day, r=insights(docs, day, tz), prev=day - datetime.timedelta(days=1),
+            next=day + datetime.timedelta(days=1)))

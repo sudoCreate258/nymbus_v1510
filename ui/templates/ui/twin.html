@@ -4,7 +4,7 @@
 {% block content %}
 <h1>Posture and load: {{ v.day|date:"Y-m-d" }}</h1>
 <p class="msg msg-warning" role="note"><strong>Estimated by dtom, not a clinical measurement.</strong> Values come from your own cameras; "–" means dtom could not measure it.</p>
-<p><a href="?day={{ prev|date:'Y-m-d' }}">Previous day</a> · <a href="?day={{ next|date:'Y-m-d' }}">Next day</a></p>
+<p><a href="?day={{ prev|date:'Y-m-d' }}">Previous day</a> · <a href="?day={{ next|date:'Y-m-d' }}">Next day</a> · <a href="{% url 'ui:twin_insights' %}?day={{ v.day|date:'Y-m-d' }}">Compared with your usual (insights)</a></p>
 <h2>Night before (watch)</h2>
 {% if v.night %}<p>{% if v.night_sleep %}{{ v.night_sleep }} asleep{% else %}sleep length not exported{% endif %}{% if v.night.sleep_start %}, {{ v.night.sleep_start|date:"H:i" }} to {{ v.night.sleep_end|date:"H:i" }}{% endif %}{% if v.night.stages_min %} (deep {{ v.night.stages_min.deep|default:"0" }} min, REM {{ v.night.stages_min.rem|default:"0" }} min){% endif %};
 {% if v.night.resting_hr is not None %}resting heart rate {{ v.night.resting_hr }}{% else %}resting heart rate –{% endif %};
