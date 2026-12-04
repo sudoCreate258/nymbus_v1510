@@ -369,7 +369,7 @@ const FATIGUE={BUILD_RATE:.5,REST_LOAD:.05,RECOVER_S:240,CAP:1.5};
 function fatigueStep(fat,f,dt){
   if(f>FATIGUE.REST_LOAD)return Math.min(FATIGUE.CAP,fat+dt*FATIGUE.BUILD_RATE/(14.86*Math.pow(f,-1.83)));
   return fat*Math.exp(-dt/FATIGUE.RECOVER_S);}
-const strain={pct:{neck:0,back:0,shL:0,shR:0},nm:{},dose:{neck:0,back:0,shL:0,shR:0},fat:{neck:0,back:0,shL:0,shR:0},last:0,sitStart:0,standT:0,posStart:Date.now(),prevM:null};
+const strain={pct:{neck:0,back:0,shL:0,shR:0},nm:{},dose:{neck:0,back:0,shL:0,shR:0},fat:{neck:0,back:0,shL:0,shR:0},last:0,sitStart:0,sitAcc:0,seatedNow:false,standT:0,posStart:Date.now(),prevM:null};
 // bug 19: the same-position clock restarts when tracking starts and on a sit/stand switch; it never counts time before this session
 let sessionStart=0;
 function heldMin(){const now=Date.now(),from=Math.max(strain.posStart,sessionStart||now);return Math.max(0,(now-from)/60000);}
@@ -399,10 +399,10 @@ function computeStrain(M){
   strain.metric={neck:Math.max(0,(ahead(headC,sh)-.03)*100),back:lean,shL:flat(M[15],M[11])*100,shR:flat(M[16],M[12])*100};
   updateFocus();
   const gap=strain.last?(now-strain.last)/1000:0,dt=Math.min(.5,gap);
-  // a gap in the body pose: time when NO camera saw a person (no pose, no face, no phone) counts as rest (a break);
-  // while any camera still saw you (e.g. only your face) the load is unknown, so fatigue holds: no build, no decay
-  if(gap>.5){const unseen=(now-Math.max(strain.last,strain.seenT||0))/1000-.5;
-    for(const k of Object.keys(MVC)){if(unseen>0)strain.fat[k]=fatigueStep(strain.fat[k],0,unseen);strain.pct[k]=0;}}
+  // a gap in the body pose: only the time presence was 'away' (nobody found, light good) counts as rest (a break);
+  // while a camera still saw you (e.g. only your face) or presence was unknown (dark, loop stopped), fatigue holds
+  const rest=PRESENCE.awayAcc;PRESENCE.awayAcc=0;
+  if(gap>.5)for(const k of Object.keys(MVC)){if(rest>0)strain.fat[k]=fatigueStep(strain.fat[k],0,rest);strain.pct[k]=0;}
   strain.last=now;
   for(const k of Object.keys(MVC)){const pc=100*strain.nm[k]/MVC[k];strain.pct[k]=strain.pct[k]*.9+pc*.1;if(strain.pct[k]>10)strain.dose[k]+=dt;
     // at BUILD_RATE .5: ~35 min at 10%, ~9 min at 20% to the 'take a break' point
@@ -415,15 +415,16 @@ function computeStrain(M){
   const post=$('posture').textContent;
   if(post==='standing'){if(!strain.standStart)strain.standStart=Date.now();}else strain.standStart=0;
   const seatedNow=post==='sitting'||(post!=='standing'&&!!M.seated);   // legs hidden under a desk still count as sitting
-  if(seatedNow){if(!strain.sitStart)strain.sitStart=Date.now();strain.standT=0;}
-  else if(post==='standing'){strain.standT+=dt;if(strain.standT>30)strain.sitStart=0;}
+  strain.seatedNow=seatedNow;
+  if(seatedNow){if(!strain.sitStart){strain.sitStart=Date.now();strain.sitAcc=0;}strain.standT=0;}
+  else if(post==='standing'){strain.standT+=dt;if(strain.standT>30){strain.sitStart=0;strain.sitAcc=0;}}
   lowerStep(M,dt,seatedNow,post==='standing');
 }
 // ---- lower body: the cameras rarely see it working, so it is tracked by time-in-position (dose), as % of a sensible limit ----
 const LOWER={lumbar:{state:'',s:0},pct:{hipflex:0,calf:null,knee:0,hang:0,ham:0},stillStart:0,legRef:null,legT:0,kneeS:0,hangS:0,m:{knee_locked_s:0,hip_hang_s:0}};
 function lowerStep(M,dt,seated,standing){
   const L=LOWER,now=Date.now(),f=lastFused||{},fresh=i=>performance.now()-shadow.seen[i]<1000;
-  L.pct.hipflex=seated&&strain.sitStart?100*(now-strain.sitStart)/(40*60000):0;            // hip flexors folded: act at 40 min
+  L.pct.hipflex=seated&&strain.sitStart?100*strain.sitAcc/(40*60):0;            // hip flexors folded: act at 40 min
   if(seated&&[25,26,27,28].some(fresh)){                                                    // calf pump: legs still while seated, act at 30 min
     const pts=[25,26,27,28].map(i=>M[i]);if(!L.legRef||now-L.legT>2000){
       const mv=L.legRef?pts.reduce((a,q,k)=>a+Math.hypot(q.x-L.legRef[k].x,q.y-L.legRef[k].y,q.z-L.legRef[k].z),0):1;
@@ -671,7 +672,7 @@ function strainLines(){
   if(fmax>.1)out.push([`fatigue from holding (load × time): neck ${fp(ft.neck)} · low back ${fp(ft.back)} · shoulders ${fp(ft.shL)}/${fp(ft.shR)}`,fmax>.6?'rgba(255,110,100,.95)':fmax>.3?'rgba(255,179,71,.95)':'rgba(126,217,87,.9)']);
   if(fmax>.6){const k=Object.entries(ft).sort((a,b)=>b[1]-a[1])[0][0];out.push([`${{neck:'neck',back:'low back',shL:'left shoulder',shR:'right shoulder'}[k]} has held its load a long time — move or take a 1-minute break`,'rgba(255,110,100,.95)']);}
   const held=heldMin();if(held>=10)out.push([`same position ${held.toFixed(0)} min`,held>=25?'rgba(255,179,71,.95)':'rgba(238,243,238,.6)']);
-  const sit=strain.sitStart?(Date.now()-strain.sitStart)/60000:0;
+  const sit=strain.sitStart?strain.sitAcc/60:0;   // bug 18: only time seen sitting
   const stood=strain.standStart?(Date.now()-strain.standStart)/60000:0;
   if(stood>=45)out.push([`standing ${stood.toFixed(0)} min — shift weight, walk a minute, or sit for a while`,'rgba(255,179,71,.95)']);
   if(sit>=40)out.push([`seated ${sit.toFixed(0)} min — hip flexors stay shortened; stand / lunge stretch for a minute`,'rgba(255,179,71,.95)']);
@@ -802,16 +803,29 @@ $('speakTest').onclick=()=>speak(SAY.back[DRIVE.phase?'drive':'desk']);
 function actv(){const v=$('activity').value;if(v!=='auto')return v;return lastPosture==='standing'&&Date.now()-lastPostureT<60000?'standdesk':'sitting';}
 const REG=['neck','back','shL','shR'],COACH_REGION={head:'neck',lean:'back',shoulders:null,hips:null},NYMBUS_URL='http://127.0.0.1:8000/api/twin/minute';
 let lastUsing=[];const MINUTE={start:null,last:0};
-function resetMinute(){const z=()=>({neck:0,back:0,shL:0,shR:0}),nul=()=>({neck:null,back:null,shL:null,shR:null});
-  Object.assign(MINUTE,{free_stretch:null,relief:[],drove:false,start:new Date(Date.now()),frames:0,sideFrames:0,sit:0,stand:0,sum:z(),n:z(),max:nul(),fat:nul(),samePos:null,yawn0:FACE.yawns,
+function resetMinute(t){const z=()=>({neck:0,back:0,shL:0,shR:0}),nul=()=>({neck:null,back:null,shL:null,shR:null});
+  Object.assign(MINUTE,{free_stretch:null,relief:[],drove:false,start:new Date(t??Date.now()),frames:0,seenFrames:0,pres:{seen:0,away:0,unknown:0},sideFrames:0,sit:0,stand:0,sum:z(),n:z(),max:nul(),fat:nul(),samePos:null,yawn0:FACE.yawns,
     faceN:0,brow:0,pitch:0,look:{screen:0,down:0,away:0},using:{laptop:0,phone:0},events:[],cams:new Set(),jcams:new Set()});}
 function minuteEvent(type,region){if(!MINUTE.start)resetMinute();MINUTE.events.push({t:new Date(Date.now()).toISOString(),type,region:region??null});}
-function tickMinute(){
+// bug 17: minutes end on wall-clock minute boundaries. When the loop did not run for a while inside a session (page
+// hidden, machine asleep, browser froze), every clock minute it missed is written as its own record with gap_reason,
+// never merged into one long minute. After Stop nothing is written (the session ended).
+const STALL_MS=5000,MIN_MS=60000;let lastTickWall=0,lastTickHidden=false,hiddenInStall=false;
+const pageHidden=()=>document.hidden;
+function tickMinute(wall=Date.now()){
   const now=performance.now(),dt=MINUTE.last?Math.min(.5,(now-MINUTE.last)/1000):0;MINUTE.last=now;
-  if(!MINUTE.start)resetMinute();
+  if(!MINUTE.start)resetMinute(wall);
+  const end=Math.floor(MINUTE.start.getTime()/MIN_MS)*MIN_MS+MIN_MS;
+  if(wall>=end){
+    const stalled=running&&lastTickWall&&wall-lastTickWall>STALL_MS,floorNow=Math.floor(wall/MIN_MS)*MIN_MS;
+    flushMinute(end);
+    if(stalled){const reason=lastTickHidden||hiddenInStall?'hidden':'stopped';for(let m=end;m<floorNow;m+=MIN_MS)gapMinute(m,reason);}
+    resetMinute(floorNow);}
+  lastTickWall=wall;lastTickHidden=pageHidden();hiddenInStall=false;
   if(running){
-    MINUTE.frames++;CAMS.filter(c=>!c.off).forEach(c=>MINUTE.cams.add(c.key));for(const v of lastViews)MINUTE.jcams.add(v.c.key);if(sideFresh())MINUTE.sideFrames++;
-    const post=$('posture').textContent;if(post==='sitting')MINUTE.sit+=dt;else if(post==='standing')MINUTE.stand+=dt;
+    const pres=presenceTick(now);
+    MINUTE.frames++;if(pres==='seen')MINUTE.seenFrames++;CAMS.filter(c=>!c.off).forEach(c=>MINUTE.cams.add(c.key));for(const v of lastViews)MINUTE.jcams.add(v.c.key);if(sideFresh())MINUTE.sideFrames++;
+    const post=$('posture').textContent;if(pres==='seen'){if(post==='sitting')MINUTE.sit+=dt;else if(post==='standing')MINUTE.stand+=dt;}   // bug 18: only time you were seen
     if(scan.done&&shadow.ready&&strain.last&&now-strain.last<1000){
       for(const k of REG){if((k==='neck'||k==='back')&&strain.noSide)continue;   // no side view: stays null, never 0
         const v=strain.pct[k];MINUTE.sum[k]+=v;MINUTE.n[k]++;MINUTE.max[k]=Math.max(MINUTE.max[k]??0,v);MINUTE.fat[k]=Math.max(MINUTE.fat[k]??0,100*Math.min(1,strain.fat[k]));}
@@ -819,8 +833,35 @@ function tickMinute(){
     if(now-FACE.t<1000){MINUTE.faceN++;MINUTE.brow+=FACE.brow;MINUTE.pitch+=FACE.pitch-FACE.level;MINUTE.look[FACE.look==='screen'?'screen':FACE.look==='down'?'down':'away']+=dt;}
     if(actv()!=='driving')for(const u of lastUsing)if(u in MINUTE.using)MINUTE.using[u]+=dt;
     stretchTick(dt);if(actv()==='driving')MINUTE.drove=true;}
-  if(Date.now()-MINUTE.start.getTime()>=60000)flushMinute();
 }
+// a clock minute the loop never ran in: nothing was measured, so every measurement is null and presence is unknown
+function gapMinute(t,reason){
+  const nul=()=>({neck:null,back:null,shL:null,shR:null});
+  const doc={schema:'nymbus.twin_minute.v1',t_start:new Date(t).toISOString(),t_end:new Date(t+MIN_MS).toISOString(),source:'dtom',version:MINUTE_VERSION,
+    gap_reason:reason,presence:{seen_s:0,away_s:0,unknown_s:60},cameras:[],joint_cameras:[],side_view_pct:null,posture:{sitting_s:0,standing_s:0},
+    load_pct_avg:nul(),load_pct_max:nul(),fatigue_max:nul(),same_position_max_min:null,
+    face:{blinks_per_min:null,yawns:null,brow_tension:null,looking_pct:{screen:null,down:null,away:null},head_pitch_avg:null},
+    using_s:{laptop:0,phone:0},events:[],activity:null,relief:[],net:{},free_stretch:null,lower_body:null,stretch_s:null};
+  logMinute(doc,true);}
+function logMinute(doc,send){
+  MINLOG.push(doc);if(MINLOG.length>240)MINLOG.shift();
+  if(DEMO||!send||!$('sendNymbus').checked)return;
+  nyQueue.push(doc);
+  while(nyQueue.length>240){const g=nyQueue.findIndex(d=>d.gap_reason&&d.gap_reason!=='no_detection');nyQueue.splice(g>=0?g:0,1);}   // a full queue drops gap records first
+  saveQueue();showBanner();sendQueue();}
+// bug 18: one presence state for every module. seen = a camera finds you (body or face); away = nobody found and the
+// light is good enough to find you; unknown = nobody found and the light is dim, no light reading, or the loop not running.
+// Fatigue rests only for away time; seated time and sit/stand seconds grow only while seen; unknown time counts for neither.
+const PRESENCE={state:'unknown',lastT:0,awayAcc:0};
+function lightOK(){return CAMS.some(c=>!c.off&&c.luma!=null&&c.luma>=.4);}
+function presenceNow(now){if(now-(strain.seenT??-1e12)<1000)return 'seen';return running&&lightOK()?'away':'unknown';}
+function presenceTick(now=performance.now()){
+  const P=PRESENCE,dt=P.lastT?(now-P.lastT)/1000:0,s=presenceNow(now);P.lastT=now;P.state=s;
+  if(dt>0&&dt<=2){   // a longer step is a stalled loop: unknown, accrues nothing
+    MINUTE.pres[s]+=dt;
+    if(s==='away')P.awayAcc+=dt;
+    if(s==='seen'&&strain.seatedNow&&strain.sitStart)strain.sitAcc+=dt;}
+  return s;}
 let nyQueue=(()=>{try{return JSON.parse(localStorage.getItem('nymbus.queue')||'[]');}catch(e){return [];}})(),nySent=0,nyBusy=false,nyLast='';
 const saveQueue=()=>{try{localStorage.setItem('nymbus.queue',JSON.stringify(nyQueue));}catch(e){}};
 // minute log version (value only; schema unchanged). Any change to what a minute means gets a new version.
@@ -829,10 +870,16 @@ const saveQueue=()=>{try{localStorage.setItem('nymbus.queue',JSON.stringify(nyQu
 // v3: joint_cameras (cameras whose joints went into the body); net link label from the phone's actual address, selector only as fallback (link_src)
 // v4: same_position_max_min restarts at session start and on a sit/stand switch, never more than the time tracked this session;
 //     hip_flexor_pct capped at 100; the body model (bone lengths behind the loads) changes only through a checked auto-scan update
-const MINUTE_VERSION='v4';
-function flushMinute(){
+// v5: one record per wall-clock minute; a missed minute is its own record with gap_reason (hidden / stopped), a minute with
+//     frames but nobody found has gap_reason no_detection; presence {seen_s, away_s, unknown_s}; fatigue rests only while
+//     away (nobody found, good light); seated_min and posture seconds grow only while seen
+const MINUTE_VERSION='v5';
+function flushMinute(tEnd){
   const M=MINUTE,r=v=>v==null?null:Math.round(v*10)/10,lookT=M.look.screen+M.look.down+M.look.away,fs=M.faceN>0;
-  const doc={schema:'nymbus.twin_minute.v1',t_start:M.start.toISOString(),t_end:new Date(Date.now()).toISOString(),source:'dtom',version:MINUTE_VERSION,
+  const end=new Date(Math.max(tEnd??Date.now(),M.start.getTime()+1));
+  const doc={schema:'nymbus.twin_minute.v1',t_start:M.start.toISOString(),t_end:end.toISOString(),source:'dtom',version:MINUTE_VERSION,
+    ...(M.frames>0&&M.seenFrames===0?{gap_reason:'no_detection'}:{}),
+    presence:{seen_s:Math.round(M.pres.seen),away_s:Math.round(M.pres.away),unknown_s:Math.max(0,Math.round((end-M.start)/1000-M.pres.seen-M.pres.away))},
     cameras:[...M.cams],joint_cameras:[...M.jcams].sort(),side_view_pct:M.frames?Math.round(100*M.sideFrames/M.frames):null,
     posture:{sitting_s:Math.round(M.sit),standing_s:Math.round(M.stand)},
     load_pct_avg:Object.fromEntries(REG.map(k=>[k,M.n[k]?r(M.sum[k]/M.n[k]):null])),
@@ -842,14 +889,11 @@ function flushMinute(){
       looking_pct:Object.fromEntries(['screen','down','away'].map(k=>[k,lookT?Math.round(100*M.look[k]/lookT):null])),head_pitch_avg:fs?r(M.pitch/M.faceN):null},
     using_s:{laptop:Math.round(M.using.laptop),phone:Math.round(M.using.phone)},events:M.events,
     activity:M.drove?'driving':actv(),relief:M.relief||[],net:netMinute(),free_stretch:M.free_stretch||null,
-    lower_body:{seated_min:strain.sitStart?Math.round((Date.now()-strain.sitStart)/6000)/10:0,hip_flexor_pct:Math.min(100,Math.round(LOWER.pct.hipflex)),legs_still_pct:LOWER.pct.calf==null?null:Math.round(LOWER.pct.calf),
+    lower_body:{seated_min:strain.sitStart?Math.round(strain.sitAcc/6)/10:0,hip_flexor_pct:Math.min(100,Math.round(LOWER.pct.hipflex)),legs_still_pct:LOWER.pct.calf==null?null:Math.round(LOWER.pct.calf),
       knees_locked_s:Math.round(LOWER.m.knee_locked_s),hip_hang_s:Math.round(LOWER.m.hip_hang_s),slumped_s:Math.round(LOWER.m.slumped_s||0),rounded_s:Math.round(LOWER.m.rounded_s||0)},stretch_s:{knee:Math.round(STRETCH.m.knee),elbow:Math.round(STRETCH.m.elbow),neck:Math.round(STRETCH.m.neck)}};
   if(M.drove&&DRIVE.m){doc.drive={...DRIVE.m,max_glance_s:+DRIVE.m.max_glance_s.toFixed(1),offroad_s:Math.round(DRIVE.m.offroad_s)};DRIVE.m=driveZero();}
   STRETCH.m={knee:0,elbow:0,neck:0};LOWER.m={knee_locked_s:0,hip_hang_s:0};
-  MINLOG.push(doc);if(MINLOG.length>240)MINLOG.shift();
-  const hadFrames=M.frames>0;resetMinute();
-  if(DEMO||!hadFrames||!$('sendNymbus').checked)return;
-  nyQueue.push(doc);while(nyQueue.length>240)nyQueue.shift();saveQueue();showBanner();sendQueue();
+  const hadFrames=M.frames>0;resetMinute();logMinute(doc,hadFrames);
 }
 async function sendQueue(){
   if(DEMO||nyBusy)return;const tok=(()=>{try{return localStorage.getItem('nymbus.token')||'';}catch(e){return '';}})();
@@ -932,8 +976,8 @@ async function start(){
     }
     faceLM=await makeFace();
     $('modelState').textContent='model: ready';
-    running=true; sessionStart=Date.now(); restartHold(); $('scanBtn').disabled=false; $('stopBtn').disabled=false; $('calBtn').disabled=false; $('afterBtn').disabled=false; $('seatBtn').disabled=false;
-    status('Tracking. Stand so at least one camera sees you head to feet.','ok'); requestAnimationFrame(loop);
+    running=true; sessionStart=Date.now(); restartHold(); resetMinute(); lastTickWall=0; PRESENCE.lastT=0; $('scanBtn').disabled=false; $('stopBtn').disabled=false; $('calBtn').disabled=false; $('afterBtn').disabled=false; $('seatBtn').disabled=false;
+    status('Tracking. Stand so at least one camera sees you head to feet.','ok'); scheduleLoop();
   }catch(e){
     $('startBtn').disabled=false;
     const why=e.name==='NotAllowedError'?'Camera permission was denied by the browser or Windows. ':e.name==='NotReadableError'?'A camera is busy in another app. ':'';
@@ -941,7 +985,8 @@ async function start(){
   }
 }
 let userStopped=false;
-function stop(){userStopped=true;running=false;for(const c of CAMS){c.stream?.getTracks().forEach(t=>t.stop());c.stream=null;}
+function stop(){if(running&&MINUTE.start&&MINUTE.frames>0)flushMinute();MINUTE.start=null;   // the session ends: its last partial minute is written, no gap records after it
+  userStopped=true;running=false;for(const c of CAMS){c.stream?.getTracks().forEach(t=>t.stop());c.stream=null;}
   $('startBtn').disabled=false;$('stopBtn').disabled=true;status('Stopped.');}
 
 const sub=(a,b)=>[a.x-b.x,a.y-b.y,a.z-b.z], dot=(u,v)=>u[0]*v[0]+u[1]*v[1]+u[2]*v[2], nrm=u=>Math.hypot(...u);
@@ -1005,7 +1050,8 @@ try{if(DEMO)throw 0;const es=new EventSource('/api/stream');es.onmessage=e=>{con
     netSample(k,p);}};}catch(e){}
 // ---- network study (P1): per phone camera, delay from capture on the device to arrival in this page, delivery rate, losses ----
 const NET={},MINLOG=[];
-window.__minute={flush:()=>{if(!MINUTE.start)resetMinute();flushMinute();},log:MINLOG,M:MINUTE,tick:()=>tickMinute(),views:v=>{lastViews=v;},run:v=>{running=v;},netSample:(k,p)=>netSample(k,p),NET};   // test hook: close the current minute (opening one if no camera has run) and read the log
+window.__minute={flush:()=>{if(!MINUTE.start)resetMinute();flushMinute();},log:MINLOG,M:MINUTE,tick:w=>tickMinute(w),reset:t=>{resetMinute(t);lastTickWall=0;},
+  setHidden:v=>{hiddenInStall=v;},PRESENCE,presence:t=>presenceTick(t),strain,CAMS,queue:()=>nyQueue,log2:logMinute,views:v=>{lastViews=v;},run:v=>{running=v;},netSample:(k,p)=>netSample(k,p),NET};   // test hook: close the current minute (opening one if no camera has run) and read the log
 // link label: from the address the phone's samples arrived from (server); the page selector only when the server can't tell
 function netLinkOf(p){return p.link?{link:p.link,src:'ip'}:{link:$('netLink')?.value||'unknown',src:'selector'};}
 function netSample(k,p){if(p.seq==null||p.t_cap==null)return;const N=NET[k]||(NET[k]={lat:[],srv:[],seqs:0,gaps:0,lastSeq:null,t0:Date.now(),n:0,min:{lat:[],gaps:0,n:0},log:[]});
@@ -1022,12 +1068,20 @@ function netText(k){const N=NET[k];if(!N||!N.lat.length)return '';const hz=N.n/M
 function netMinute(){const out={};for(const [k,N] of Object.entries(NET)){const L=N.min.lat;
     out[k]={link:N.link||$('netLink')?.value||'unknown',link_src:N.linkSrc||'selector',n:N.min.n,lost:N.min.gaps,p50_ms:L.length?Math.round(pct(L,.5)):null,p95_ms:L.length?Math.round(pct(L,.95)):null};N.min={lat:[],gaps:0,n:0};}
   return out;}
+// bug 17: one loop chain. A frame requested while the tab was visible never fires once it is hidden, so on every
+// visibility change (and from a 1 s watchdog) the pending frame/timer is replaced; a hidden tab runs on a 250 ms timer.
+let loopRaf=0,loopTimer=0,lastLoopT=0;
+function scheduleLoop(){cancelAnimationFrame(loopRaf);clearTimeout(loopTimer);
+  if(document.hidden)loopTimer=setTimeout(loop,250);else loopRaf=requestAnimationFrame(loop);}
 function loop(){
   if(!running)return;
+  lastLoopT=performance.now();
   try{loopBody();}catch(e){console.error(e);status('Twin error (still running): '+e.message,'warn');}
   try{tickMinute();}catch(e){console.error(e);}
-  frame++; if(document.hidden)setTimeout(loop,250); else requestAnimationFrame(loop);   // a hidden tab gets no animation frames: keep measuring on a timer
+  frame++;scheduleLoop();
 }
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenInStall=true;if(running)scheduleLoop();});
+setInterval(()=>{if(running&&performance.now()-lastLoopT>2000)scheduleLoop();},1000);
 const edgeSeen=q=>(q.x<.01||q.x>.99||q.y<.01||q.y>.99)?0:(q.visibility??1);
 function loopBody(){
   const now=performance.now();

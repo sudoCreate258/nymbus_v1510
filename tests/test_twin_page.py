@@ -86,3 +86,13 @@ def test_empty_day_needs_login_and_bad_day_falls_back(client, client_in):
     assert client_in.post(reverse("ui:twin")).status_code == 405
     client.logout()
     assert client.get(reverse("ui:twin")).status_code == 302
+
+
+def test_summary_counts_gap_records_apart():
+    """Minute v5: records for clock minutes the dtom loop never ran in are not minutes recorded."""
+    a = minute_at(datetime.datetime(2026, 11, 13, 15, 5, tzinfo=UTC))
+    gap = minute_at(datetime.datetime(2026, 11, 13, 15, 6, tzinfo=UTC), gap_reason="stopped",
+                    posture__sitting_s=0, load_pct_avg__neck=None, load_pct_max__neck=None)
+    nod = minute_at(datetime.datetime(2026, 11, 13, 15, 7, tzinfo=UTC), gap_reason="no_detection")
+    s = summarize_day([a, gap, nod])
+    assert s["minutes"] == 2 and s["gap_minutes"] == 1

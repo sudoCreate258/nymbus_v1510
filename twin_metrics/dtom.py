@@ -140,6 +140,7 @@ def check_minute(doc):
 # --- daily summary for the owner page (027 Part C) -----------------------------------------------
 
 LOAD_THRESHOLD_PCT = 10
+GAP_REASONS = ("hidden", "stopped")  # minute v5: clock minutes the dtom loop never ran in
 
 
 def _mean(values):
@@ -154,7 +155,11 @@ def _max(values):
 
 def summarize_day(minutes):
     """Daily summary of twin_minute documents (dicts as stored). Nulls are left out of means and maxima,
-    never counted as 0; a value nobody measured that day is None."""
+    never counted as 0; a value nobody measured that day is None. Gap records (minute v5: the loop did not run,
+    gap_reason hidden / stopped) measured nothing: they are counted apart, never as minutes."""
+    gaps = [m for m in minutes if m.get("gap_reason") in GAP_REASONS]
+    minutes = [m for m in minutes if m.get("gap_reason") not in GAP_REASONS]
+
     def region(key):
         return {r: [(m.get(key) or {}).get(r) for m in minutes] for r in REGIONS}
 
@@ -163,6 +168,7 @@ def summarize_day(minutes):
     face = [m.get("face") or {} for m in minutes]
     return {
         "minutes": len(minutes),
+        "gap_minutes": len(gaps),
         "sitting_min": sum(v for v in sitting if _is_num(v)) / 60 if any(_is_num(v) for v in sitting) else None,
         "load_avg": {r: _mean(avg[r]) for r in REGIONS},
         "load_max": {r: _max(peak[r]) for r in REGIONS},

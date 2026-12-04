@@ -29,7 +29,7 @@ Published from `develop` by `.github/workflows/pages.yml`; details in `apps/dtom
 | Chess | Chess games as `chess_game` probe records; weekly view beside sleep | `manage.py import_chess_games` |
 | Work and zone | Work blocks, discomfort checks, resets; focus share and zone flag | Phone check-in |
 | Training log | Strength sessions and sets; weekly volume, RIR, deloads | `manage.py ingest_training_csv` |
-| Posture (dtom) | Camera twin in the browser (`apps/dtom`): posture, joint load, fatigue. Sends 1-minute `twin_minute` summaries (minute log version v4) to `/api/twin/minute` | dtom page, `import_twin_capture`; erase a window with `erase_dtom` (dry run first) |
+| Posture (dtom) | Camera twin in the browser (`apps/dtom`): posture, joint load, fatigue. Sends 1-minute `twin_minute` summaries (minute log version v5) to `/api/twin/minute` | dtom page, `import_twin_capture`; erase a window with `erase_dtom` (dry run first) |
 | Wearables | Samsung Health daily export (`WearableDay`) | `manage.py import_samsung_health` |
 
 Probes, chess, zone, training and dtom have manifests in `modules/*/module.json`; the Samsung import has none. Records are immutable; see `docs/DATA_MODEL.md`.

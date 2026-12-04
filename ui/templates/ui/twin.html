@@ -20,7 +20,7 @@
 {% else %}
 <h2>Day summary</h2>
 <dl class="flags">
-  <dt>Minutes recorded</dt><dd>{{ v.summary.minutes }}</dd>
+  <dt>Minutes recorded</dt><dd>{{ v.summary.minutes }}{% if v.summary.gap_minutes %} (plus {{ v.summary.gap_minutes }} not measured: page hidden or stopped){% endif %}</dd>
   <dt>Sitting</dt><dd>{{ v.sitting }} min</dd>
   <dt>Blink rate</dt><dd>{{ v.blinks }} per min (average)</dd>
   <dt>Looking at the screen</dt><dd>{{ v.screen }} % (average)</dd>
