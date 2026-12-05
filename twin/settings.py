@@ -169,3 +169,29 @@ BACKUP_INBOX_DIR = BASE_DIR / "data" / "inbox"
 # next to the commit, bumped with each tagged release.
 TWIN_VERSION = os.environ.get("TWIN_VERSION", "0.4.0")
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Web logs that survive container restarts AND recreation (docker compose up / up.sh rebuild delete a container's
+# own Docker log). TWIN_WEB_LOG (set for the web service in docker-compose.yml) = a file on the host bind mount,
+# rotated at 5 MB x 5. Empty (tests, one-off `compose run`) = console only, as before. Requests log method, path and
+# status only; the ingest token is a header and is never logged.
+TWIN_WEB_LOG = os.environ.get("TWIN_WEB_LOG", "").strip()
+_handlers = {"console": {"class": "logging.StreamHandler", "formatter": "plain"}}
+if TWIN_WEB_LOG:
+    os.makedirs(os.path.dirname(TWIN_WEB_LOG) or ".", exist_ok=True)
+    _handlers["file"] = {"class": "logging.handlers.RotatingFileHandler", "filename": TWIN_WEB_LOG,
+                         "maxBytes": 5 * 1024 * 1024, "backupCount": 5, "encoding": "utf-8", "formatter": "stamped"}
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(message)s"},
+                   "stamped": {"()": "twin.logging_utc.UTCFormatter",
+                               "format": "%(asctime)s %(levelname)s %(name)s %(message)s"}},
+    "handlers": _handlers,
+    "loggers": {name: {"handlers": list(_handlers), "level": "INFO", "propagate": False}
+                for name in ("django.server", "django.request", "django.utils.autoreload", "dtom", "twin.lifecycle")},
+    "root": {"handlers": list(_handlers), "level": "WARNING"},
+}
+if TWIN_WEB_LOG:
+    from twin.logging_utc import log_clean_exit
+
+    log_clean_exit()  # 'web stopping (clean exit)' in the log before a docker stop / recreate / reboot

@@ -36,7 +36,7 @@ if [ -n "$orphans" ]; then
   docker rm -f $orphans >/dev/null
 fi
 
-out=$(docker compose run --rm -T web sh -c "python scripts/reset_test_db.py && pytest -q -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1)
+out=$(docker compose run --rm -T -e TWIN_WEB_LOG= web sh -c "python scripts/reset_test_db.py && pytest -q -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1)
 status=$?
 if [ $status -eq 0 ]; then
   # JavaScript syntax (official node image; the scripts are not run in a browser here).

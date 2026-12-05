@@ -6,7 +6,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 [ -f .env ] || { echo "up: no .env yet: bash scripts/env-init.sh"; exit 1; }
 docker info >/dev/null 2>&1 || { echo "up: can't reach Docker as ${USER:-$(id -un)}: bash scripts/doctor.sh"; exit 1; }
-mkdir -p .agents  # host-owned, so files containers write here stay removable by you
+mkdir -p .agents logs  # host-owned, so files containers write here stay removable by you
 step() { local name="$1"; shift; echo "== $name"; "$@" || { echo "up: '$name' failed (exit $?)."; exit 1; }; }
 
 https_host=$(grep -E '^\s*TWIN_HTTPS_HOST\s*=\s*\S+' .env | tail -n1 | cut -d= -f2- | tr -d '[:space:]')

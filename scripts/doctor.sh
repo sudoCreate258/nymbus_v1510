@@ -81,10 +81,57 @@ if command -v ufw >/dev/null && sudo -n true 2>/dev/null; then
   st=$(sudo ufw status | head -n1); case "$st" in *inactive*) ok "ufw inactive";; *) sudo ufw status | grep -q 8443 && ok "ufw allows 8443" || warn "ufw on, no 8443 rule: sudo ufw allow from 192.168.0.0/16 to any port 8443 proto tcp; sudo ufw allow from 172.20.10.0/28 to any port 8443 proto tcp";; esac
 else warn "skipped ufw check (needs sudo): sudo ufw status"; fi
 
+# web (re)started in the last 24 h, and why. Read-only. Docker keeps only its last 256 events (the db healthcheck fills
+# them in minutes), so the reason comes from the persistent web log: 'web started' lines, and the line before each
+# ('web stopping (clean exit)', '... changed, reloading.', or nothing = no clean stop); docker inspect adds recreation/OOM.
+web_restarts() {
+  local cid created started restarts oom st cr extra
+  cid=$(docker compose ps -q web 2>/dev/null | head -n1); [ -n "$cid" ] || return 0
+  read -r created started restarts oom < <(docker inspect -f '{{.Created}} {{.State.StartedAt}} {{.RestartCount}} {{.State.OOMKilled}}' "$cid")
+  st=$(date -d "$started" +%s 2>/dev/null || echo 0); cr=$(date -d "$created" +%s 2>/dev/null || echo 0)
+  extra=""
+  [ "$st" -ge $(( $(date +%s) - 86400 )) ] && { [ $((st - cr)) -lt 5 ] && extra="container recreated $(date -d "$started" '+%a %H:%M') (docker compose up after a config or image change, e.g. up.sh)" \
+    || extra="container restarted in place $(date -d "$started" '+%a %H:%M') (restart policy or reboot; Docker count $restarts)"; }
+  [ "$oom" = true ] && extra="$extra; last stop: out of memory"
+  if [ ! -f logs/web.log ]; then
+    [ -n "$extra" ] && warn "web restarted in the last 24 h: $extra (no logs/web.log yet for the reason)" || ok "web: no restart in the last 24 h"
+    return 0
+  fi
+  local report
+  report=$(python3 - logs/web.log <<'PY'
+import datetime, re, sys
+since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+lines = [l.rstrip("\n") for l in open(sys.argv[1], encoding="utf-8", errors="replace")]
+prev = None
+for line in lines:
+    if " twin.lifecycle web started" in line and line[:20] >= since:
+        t = datetime.datetime.strptime(line[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).astimezone()
+        if prev is None:
+            why = "first start in the log"
+        elif "web stopping" in prev:
+            why = "stopped cleanly (docker stop / compose recreate / reboot)"
+        elif "changed, reloading" in prev:
+            m = re.search(r"(\S+) changed, reloading", prev)
+            why = f"code change, runserver reload ({m.group(1) if m else 'a file'})"
+        else:
+            why = "previous run ended without a clean stop (killed, crashed, out of memory or power loss)"
+        print(f"{t:%a %d %b %H:%M}  {why}")
+    if " twin.lifecycle web st" in line or "changed, reloading" in line:
+        prev = line
+PY
+)
+  local n; n=$(printf '%s' "$report" | grep -c . || true)
+  if [ "$n" -gt 0 ] || [ -n "$extra" ]; then
+    warn "web restarted in the last 24 h: ${n} start(s) in logs/web.log${extra:+; $extra}"
+    [ -n "$report" ] && printf '%s\n' "$report" | sed 's/^/          /'
+  else ok "web: no restart in the last 24 h (logs/web.log)"; fi
+}
+
 section "Twin services"
 if docker info >/dev/null 2>&1; then
   running=$(docker compose --profile https --profile backup ps --services --filter status=running 2>/dev/null | xargs)
   [ -n "$running" ] && ok "running: $running" || printf '  -     nothing running (bash scripts/up.sh)\n'
+  web_restarts
   docker volume ls -q | grep -q "_pgdata$" && ok "database volume exists ($(docker volume ls -q | grep '_pgdata$' | tr '\n' ' '))" || printf '  -     no database volume yet (first up.sh creates it)\n'
 fi
 

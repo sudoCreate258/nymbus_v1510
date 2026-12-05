@@ -74,6 +74,10 @@ bash scripts/dtom-service.sh status      # also: logs (shows the phone pairing c
   It serves the main checkout's `apps/dtom` (never a git worktree) and waits up to 60 s for a network route at login,
   so the phone URL and certificate get the LAN address. While it runs, `apps/dtom/start.sh` is not needed (port 8765
   is taken); `web-https` also wants port 8443, so run one at a time.
+- Web logs: `logs/web.log` (gitignored, rotated 5 MB x 5) keeps requests, errors and one line per start and clean
+  stop, across restarts and container recreation (Docker's own log is deleted with its container).
+  `bash scripts/doctor.sh` warns when web restarted in the last 24 h and says why: clean stop (docker stop,
+  compose recreate, reboot), code reload, or no clean stop (killed or crashed).
   Minutes queued in the page survive a reboot. After reopening the page, untick and retick "send to Nymbus" to send them.
 
 ## P1: network overhead of the camera twin

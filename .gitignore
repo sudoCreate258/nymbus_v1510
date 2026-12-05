@@ -21,3 +21,4 @@ cosign.key
 dist/
 # dtom Pages demo: MediaPipe files fetched by scripts/fetch-dtom-models.sh (not committed)
 apps/dtom/vendor/
+logs/
