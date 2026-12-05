@@ -920,3 +920,42 @@ def test_camera_labels_are_short_and_see_through(page_url):
     assert out["tagA"]["text"] == "A" and out["tagB"]["text"] == "B"
     assert out["tagA"]["title"].startswith("Camera A") and out["tagB"]["title"].startswith("Camera B")
     assert out["tagA"]["alpha"] <= 0.4 and out["tagB"]["alpha"] <= 0.4
+
+
+DRIVE_SESSION = """()=>{window.__noSave=true;const P=__posture,$=id=>document.getElementById(id),out={};localStorage.removeItem('dtom.drive_sessions.v1');
+  const acc=(v)=>({n:2,sum:v*2,max:v+1});
+  const doc=P.driveSessionDoc(1000000,1600000,{head_pitch_deg:acc(4),neck_load_pct:acc(10),upper_back_load_pct:acc(20),shoulders_load_pct:acc(5)},{glances:3,long:1,max:2.5,mirror:2});
+  out.doc=doc;
+  $('driveParked').checked=false;$('driveGo').click();out.startUnparked=P.DRIVE.phase;
+  $('driveParked').checked=true;$('driveGo').click();out.startParked=P.DRIVE.phase;
+  let spoke=0;const real=window.speechSynthesis&&speechSynthesis.speak;
+  try{speechSynthesis.speak=()=>{spoke++;};}catch(e){}
+  P.DRIVE.phase='';P.setDrive(true);P.speak('x');out.spokeWhileOn=spoke;
+  $('drivePark').click();out.afterTap1=P.DRIVE.on;out.stored1=P.driveSessions().length;
+  $('drivePark').click();out.afterTap2=P.DRIVE.on;out.stored2=P.driveSessions().length;
+  P.speak('x');out.spokeAfter=spoke;
+  out.minutesTouched=typeof MINLOG!=='undefined'?MINLOG.length:0;
+  return out;}"""
+
+
+def test_drive_session_is_own_record_all_estimates_and_parked_only(page_url):
+    r = _fs_run(page_url, DRIVE_SESSION)
+    d = r["doc"]
+    assert d["schema"] == "nymbus.drive_session.v1" and d["context"] == "drive"
+    assert d["posture_model"] == "sitting-only" and d["all_values"] == "estimate"
+    assert set(d["posture"]) == {"head", "neck", "upper_back", "shoulders"}
+    assert all(v["estimate"] is True for v in d["posture"].values())
+    assert d["posture"]["neck"]["mean"] == 10 and d["duration_s"] == 600
+    assert "twin_minute" not in str(d)
+    assert r["startUnparked"] == "" and r["startParked"] == "drive"
+    assert r["spokeWhileOn"] == 0 and r["spokeAfter"] == 1  # silent while recording
+    assert r["afterTap1"] is True and r["stored1"] == 0  # one tap does not stop a drive
+    assert r["afterTap2"] is False and r["stored2"] == 1
+    assert r["minutesTouched"] == 0
+
+
+def test_pages_build_exports_session_json_without_a_token():
+    html = (DTOM / "index.html").read_text(encoding="utf-8")
+    assert 'id="exportBtn"' in html and 'id="driveExport"' in html
+    assert "X-Nymbus-Token" in html and "driveSessionSave" in html
+    assert "fetch(" not in html[html.index("const DRIVE_KEY"):html.index("const STRETCH")]

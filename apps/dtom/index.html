@@ -65,6 +65,7 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
   <b>Drive setup (parked):</b> <span id="driveCheck">check both camera pictures show your skeleton</span>
   <button id="driveUpright">Sit tall against the seat, press: set upright (3 s)</button>
   <button id="driveRoad">Set road ahead (look through the windshield, press)</button>
+  <label><input type="checkbox" id="driveParked"> the car is parked</label>
   <button id="driveGo">Start driving: screen goes dark</button>
   <button id="driveCancel">Cancel</button>
 </div>
@@ -191,7 +192,7 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
     <div class="row" style="margin-top:10px">
       <input id="note" placeholder="Note (e.g. left hamstring tight after desk day)" style="flex:1">
     </div>
-    <div class="row"><button id="exportBtn">Export session JSON</button><span class="muted" id="count">0 samples</span> <label class="muted"><input type="checkbox" id="blurOthers"> cover other people in the camera previews</label> <button id="forgetAll" title="removes everything dtom keeps in this browser: scan, settings, calibration, queue, token">Delete my dtom data (this browser)</button></div>
+    <div class="row"><button id="exportBtn">Export session JSON</button> <button id="driveExport">Export drive sessions JSON</button><span class="muted" id="count">0 samples</span> <label class="muted"><input type="checkbox" id="blurOthers"> cover other people in the camera previews</label> <button id="forgetAll" title="removes everything dtom keeps in this browser: scan, settings, calibration, queue, token">Delete my dtom data (this browser)</button></div>
 
     <details><summary>Camera won't start?</summary>
       <ol class="muted">
@@ -705,7 +706,8 @@ async function recordPose(){
 const DRIVE={phase:'',on:false,t0:0,roadPitch:null,roadYaw:0,off:false,offT:0,offKind:'',closedT:0,lastBeep:0,wake:null,
   tot:{offroad:0,glances:0,long:0,max:0,mirror:0,closed:0,phone:0,min:0},m:null};
 const driveZero=()=>({offroad_s:0,glances:0,long_glances:0,max_glance_s:0,mirror_checks:0,eyes_closed_events:0,phone_in_hand_s:0});
-let actx=null;function beep(f,d,n){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume();
+let actx=null;function beep(f,d,n){try{if(DRIVE.on)return;   // drive mode: nothing sounds while recording
+  actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume();
   for(let i=0;i<(n||1);i++){const o=actx.createOscillator(),g2=actx.createGain(),t=actx.currentTime+i*(d+.08);o.frequency.value=f;g2.gain.setValueAtTime(.15,t);g2.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g2);g2.connect(actx.destination);o.start(t);o.stop(t+d);}}catch(e){}}
 function driveFace(t){
   const D=DRIVE;if(!D.m)D.m=driveZero();const rp=D.roadPitch??FACE.level??0,dp=FACE.gp-rp,dy=FACE.gy-D.roadYaw;
@@ -726,12 +728,35 @@ function driveFace(t){
 function driveLegs(on){if(on){DRIVE.legs=true;$('legsHidden').value='seated';}else if(DRIVE.legs){DRIVE.legs=false;$('legsHidden').value='auto';}}
 function setDrive(on){
   const D=DRIVE;if(on===D.on)return;D.on=on;$('driveScreen').style.display=on?'flex':'none';$('driveBar').style.display='none';
-  if(on){D.t0=Date.now();D.tot={offroad:0,glances:0,long:0,max:0,mirror:0,closed:0,phone:0,min:0};D.m=driveZero();driveLegs(true);
+  if(on){D.t0=Date.now();D.tot={offroad:0,glances:0,long:0,max:0,mirror:0,closed:0,phone:0,min:0};D.m=driveZero();D.s=null;driveLegs(true);
     beep(520,.08,1);try{navigator.wakeLock?.request('screen').then(w=>D.wake=w).catch(()=>{});}catch(e){}}
   else{driveLegs(false);try{D.wake?.release();}catch(e){}D.wake=null;const T=D.tot,min=((Date.now()-D.t0)/60000);
     $('driveSum').textContent=`Last drive ${min.toFixed(0)} min · glances off the road ${T.glances} (${T.long} over 2 s, longest ${T.max.toFixed(1)} s) · mirror checks ${T.mirror} · eyes closed over 1 s: ${T.closed} · phone in hand ${Math.round(T.phone)} s · knees near straight ${(STRETCH.tot.knee/60).toFixed(0)} min · arms straight ${(STRETCH.tot.elbow/60).toFixed(0)} min · neck turned ${(STRETCH.tot.neck/60).toFixed(0)} min`;
     $('driveSum').style.color=T.long||T.closed?'var(--hot)':'var(--accent)';}
 }
+// ---- drive sessions: their own record type (nymbus.drive_session.v1), not minutes. Sitting-only posture model:
+// head, neck, upper back, shoulders. Every value is an estimate (the camera angle differs from the desk).
+// Stored in this browser and exported by hand; never posted anywhere, never carries a token.
+const DRIVE_KEY='dtom.drive_sessions.v1';
+function driveAcc(){return {n:0,sum:0,max:null};}
+function driveAdd(a,v){if(v==null||!isFinite(v))return;a.n++;a.sum+=v;a.max=a.max==null?v:Math.max(a.max,v);}
+function driveSample(){const D=DRIVE;if(!D.s)D.s={head_pitch_deg:driveAcc(),neck_load_pct:driveAcc(),upper_back_load_pct:driveAcc(),shoulders_load_pct:driveAcc(),seconds:0};
+  const S=D.s;S.seconds++;if(performance.now()-FACE.t<1500)driveAdd(S.head_pitch_deg,FACE.gp-(D.roadPitch??FACE.level??0));
+  driveAdd(S.neck_load_pct,strain.pct.neck);driveAdd(S.upper_back_load_pct,strain.pct.back);
+  driveAdd(S.shoulders_load_pct,(strain.pct.shL+strain.pct.shR)/2);}
+function driveSessionDoc(tStart,tEnd,S,T){const r=v=>v==null?null:Math.round(v*10)/10,f=a=>({mean:a.n?r(a.sum/a.n):null,max:r(a.max),n:a.n,estimate:true});
+  S=S||{};const z=driveAcc();
+  return {schema:'nymbus.drive_session.v1',source:'dtom',context:'drive',version:'v1',posture_model:'sitting-only',
+    t_start:new Date(tStart).toISOString(),t_end:new Date(tEnd).toISOString(),duration_s:Math.round((tEnd-tStart)/1000),
+    all_values:'estimate',estimate_note:'camera angle differs from the desk; not a clinical measurement',
+    posture:{head:f(S.head_pitch_deg||z),neck:f(S.neck_load_pct||z),upper_back:f(S.upper_back_load_pct||z),shoulders:f(S.shoulders_load_pct||z)},
+    glances:T?{off_road:T.glances,over_2s:T.long,longest_s:r(T.max),mirror_checks:T.mirror,estimate:true}:null};}
+function driveSessions(){try{return JSON.parse(localStorage.getItem(DRIVE_KEY)||'[]');}catch(e){return [];}}
+function driveSessionSave(){const D=DRIVE;if(!D.on||!D.t0)return;const doc=driveSessionDoc(D.t0,Date.now(),D.s,D.tot);D.s=null;
+  try{const L=driveSessions();L.push(doc);localStorage.setItem(DRIVE_KEY,JSON.stringify(L));}catch(e){}return doc;}
+function driveExport(){const out={schema:'nymbus.drive_sessions_export.v1',exported_at:new Date().toISOString(),sessions:driveSessions()};
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:'application/json'}));
+  a.download='drive-sessions-'+out.exported_at.slice(0,16).replace(/[:T]/g,'-')+'.json';a.click();URL.revokeObjectURL(a.href);}
 const STRETCH={m:{knee:0,elbow:0,neck:0},tot:{knee:0,elbow:0,neck:0},run:{knee:0,elbow:0,neck:0}};
 function stretchTick(dt){
   const f=lastFused||{},hit={},add=(k)=>{STRETCH.m[k]+=dt;STRETCH.tot[k]+=dt;hit[k]=1;};
@@ -747,8 +772,12 @@ setInterval(()=>{const want=$('activity').value==='driving';
     $('driveCheck').textContent=`skeleton seen by camera ${seen.join(' + ')||'none'} · face ${fv?'✓ ('+FACE.camKey+')':'not visible'}${DRIVE.roadPitch!=null?' · road ahead set ✓':''}`;}
   const on=DRIVE.phase==='drive';setDrive(on);
   if(on){const el=$('driveClock');el.textContent=`dtom is logging quietly · ${Math.floor((Date.now()-DRIVE.t0)/60000)} min`+(performance.now()-FACE.t<1500?'':' · face not visible');
+    driveSample();
     if(live('phone')&&seenObj.phone.hand){DRIVE.tot.phone+=1;if(DRIVE.m)DRIVE.m.phone_in_hand_s+=1;}}},1000);
-$('drivePark').onclick=()=>{$('activity').value='auto';DRIVE.phase='';setDrive(false);driveLegs(false);saveState();};
+$('drivePark').onclick=()=>{const b=$('drivePark'),now=Date.now();   // stop only while parked: a deliberate second tap within 5 s
+  if(DRIVE.on&&(!DRIVE.armT||now-DRIVE.armT>5000)){DRIVE.armT=now;b.textContent='Car is parked? Tap again to stop';return;}
+  DRIVE.armT=0;b.textContent='Parked: show summary';driveSessionSave();$('driveParked').checked=false;
+  $('activity').value='auto';DRIVE.phase='';setDrive(false);driveLegs(false);saveState();};
 $('markScreen').onclick=()=>{const btn=$('markScreen'),buf=[],t0=performance.now();btn.disabled=true;btn.textContent='keep looking at its middle…';
   const iv=setInterval(()=>{if(performance.now()-FACE.t<300&&FACE.gp!=null)buf.push([FACE.gp,FACE.gy]);
     if(performance.now()-t0<2000)return;clearInterval(iv);btn.disabled=false;
@@ -761,7 +790,7 @@ setTimeout(showScreens,0);
 $('resetAlign').onclick=()=>{for(const k of Object.keys(yawOff))delete yawOff[k];try{localStorage.removeItem('nymbus.yawoff');}catch(e){}forgetSeat();forgetStandEye();$('legsHidden').value='auto';saveState();$('resetAlign').textContent='Alignment reset ✓ — sit still 30 s';setTimeout(()=>$('resetAlign').textContent='Reset camera alignment',4000);};
 $('seatUpright').onclick=()=>{SEATCAP.until=performance.now()+3000;SEATCAP.acc={};SEATCAP.ctx='seat';$('seatUpright').textContent='Hold still, sitting tall…';setTimeout(seatFinish,3200);};
 $('driveUpright').onclick=()=>{SEATCAP.until=performance.now()+3000;SEATCAP.acc={};SEATCAP.ctx='car';$('driveUpright').textContent='Hold still, sitting tall…';setTimeout(seatFinish,3200);};
-$('driveGo').onclick=()=>{DRIVE.phase='drive';};
+$('driveGo').onclick=()=>{if(!$('driveParked').checked){$('driveCheck').textContent='tick "the car is parked" first';return;}DRIVE.phase='drive';};
 $('driveCancel').onclick=()=>{$('activity').value='auto';DRIVE.phase='';$('driveBar').style.display='none';driveLegs(false);};
 $('driveRoad').onclick=()=>{if(performance.now()-FACE.t>1000){$('driveRoad').textContent='face not visible: check the face camera';return;}
   DRIVE.roadPitch=FACE.gp;DRIVE.roadYaw=FACE.gy;$('driveRoad').textContent='Road ahead set ✓';};
@@ -780,7 +809,7 @@ const SAY={
   hang:{drive:'I am leaning on one hip.',desk:'I am hanging on one hip. Weight even on both feet.'},
   elbow:{drive:'My arms have been straight too long. At the next stop, bring the seat or the wheel closer.',desk:'My arms are reaching. Pulling the keyboard closer.'}};
 const VOICE={last:0,lastR:{},fixes:{},pending:null};
-function speak(t){try{if(!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1;u.volume=.9;speechSynthesis.speak(u);}catch(e){}}
+function speak(t){try{if(DRIVE.on)return;if(!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1;u.volume=.9;speechSynthesis.speak(u);}catch(e){}}
 function voiceTick(){
   if(!$('speakOn')?.checked||!running)return;const drive=DRIVE.phase==='drive';if(DRIVE.phase==='setup')return;
   const now=Date.now(),P=VOICE.pending;
@@ -2151,7 +2180,7 @@ const saved=loadState();
 try{const v=JSON.parse(localStorage.getItem(VIEW_KEY)||'null');if(v&&isFinite(v.yaw)&&isFinite(v.pitch)&&isFinite(v.zoom)){yaw=v.yaw;pitch=clampPitch(v.pitch);VIEW.zoom=clampZoom(v.zoom);}}catch(e){}
 // test hook: mean drawBody time in ms for n frames of the still model (no camera needed)
 window.__view={project:(p,w,h)=>project(p,w,h),state:()=>({yaw,pitch,zoom:VIEW.zoom})};
-window.__posture={hold:postureHold,PHOLD,seatExpire,shadow,driveLegs};
+window.__posture={hold:postureHold,PHOLD,seatExpire,shadow,driveLegs,driveSessionDoc,driveSessions,setDrive,DRIVE,speak};
 window.__standEye={get:()=>STANDEYE,set:v=>{STANDEYE=v;saveStandEye();},from:standEyeFrom,head:headPosture,FACE,render:renderPosture,KEY:STANDEYE_KEY};   // test hook: standing eye height   // test hook: posture hysteresis, seat expiry, drive legs
 window.__fatigue={step:fatigueStep,FATIGUE,strain,seen:sawPerson,compute:()=>computeStrain(bodyModel())};   // test hook: drive the load x time model
 window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
@@ -2169,7 +2198,7 @@ $('sendNymbus').onchange=()=>{if($('sendNymbus').checked)sendQueue();showSend();
 showSend();   // bug 23: a token rejected before a reload still shows its banner and queued count
 $('faceLevel').onclick=()=>{if(performance.now()-FACE.t>1000){$('faceLevel').textContent='face not visible — try again';return;}FACE.level=FACE.pitch;$('faceLevel').textContent=`Level set ✓ (laptop camera tilt ≈ ${Math.abs(FACE.level).toFixed(0)}°)`;saveState();};
 $('startBtn').onclick=start;$('stopBtn').onclick=stop;$('calBtn').onclick=()=>calScan('standing');$('afterBtn').onclick=()=>calScan('after');
-$('exportBtn').onclick=exportJSON;$('showCams').onchange=e=>document.body.classList.toggle('showcams',e.target.checked);
+$('exportBtn').onclick=exportJSON;$('driveExport').onclick=driveExport;$('showCams').onchange=e=>document.body.classList.toggle('showcams',e.target.checked);
 if(!navigator.mediaDevices?.getUserMedia){status('Camera API unavailable here — open via http://localhost (see "Camera won\'t start?").','bad');document.querySelector('details').open=true;}
 else if(!window.isSecureContext){status('Opened as a file — run "python -m http.server 8765" in this folder and open http://localhost:8765','warn');document.querySelector('details').open=true;}
 else listCams().then(()=>{if(!saved?.stopped)start();}).catch(()=>{});
