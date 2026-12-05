@@ -90,9 +90,14 @@ python -m tools.p1_latency data/inbox/twin-capture-*.json --csv p1.csv
 
 ## Test
 
-```powershell
-docker compose exec web pytest
+```bash
+sh scripts/ci-local.sh   # the full gate (Windows: powershell -File scripts/ci-local.ps1)
 ```
+
+Tests never run on the live twin. The gate uses its own Compose project `nymbus-test-<branch>` (own db container,
+network and `pgdata` volume, database `nymbus_test`) and stops its containers afterwards. A guard (`tests/conftest.py`,
+`twin/test_guard.py`) refuses to run tests against the database `twin` or a database server that holds it, so
+`docker compose exec web pytest` in the live container is refused.
 
 ## Probe log (cognitive-load gauge)
 

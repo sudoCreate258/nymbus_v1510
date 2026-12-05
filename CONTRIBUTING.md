@@ -35,7 +35,7 @@ Requires Docker Desktop.
 copy .env.example .env
 docker compose up -d --build
 docker compose exec web python manage.py migrate
-docker compose exec web pytest
+sh scripts/ci-local.sh   # tests run in their own Compose project (nymbus-test-<branch>), never on the live twin
 ```
 
 Tests must pass before you open a PR. CI runs the same suite (`.github/workflows/ci.yml`).
@@ -57,7 +57,7 @@ Test fixtures use synthetic values only, never real personal data.
 
 1. Branch from `develop` and keep the change focused.
 2. Add or update tests for behavior changes.
-3. Run `docker compose exec web pytest` and confirm it passes.
+3. Run `sh scripts/ci-local.sh` (Windows: `powershell -File scripts/ci-local.ps1`) and confirm it passes. It uses its own Compose project and database; tests refuse to run on the live `twin` database.
 4. Open a PR against `develop` and fill in the template.
 5. Wait for CI and review from a code owner (see `.github/CODEOWNERS`).
 6. Record notable design choices in `docs/DECISIONS.md`.

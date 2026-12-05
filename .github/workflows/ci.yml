@@ -16,13 +16,13 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_DB: twin
+          POSTGRES_DB: nymbus_test
           POSTGRES_USER: twin
           POSTGRES_PASSWORD: twin
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U twin -d twin"
+          --health-cmd "pg_isready -U twin -d nymbus_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -30,7 +30,7 @@ jobs:
       DJANGO_SECRET_KEY: ci-only-secret
       DJANGO_DEBUG: "0"
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
-      POSTGRES_DB: twin
+      POSTGRES_DB: nymbus_test
       POSTGRES_USER: twin
       POSTGRES_PASSWORD: twin
       POSTGRES_HOST: localhost

@@ -127,12 +127,34 @@ PY
   else ok "web: no restart in the last 24 h (logs/web.log)"; fi
 }
 
+# db recreated (or restarted) in the last 24 h, and why. Read-only: docker inspect + host boot time. The compose
+# working_dir label says where the command that created it ran (another folder = a worktree or a test run).
+db_recreated() {
+  local cid created started wd cr st since boot here
+  cid=$(docker compose ps -q db 2>/dev/null | head -n1); [ -n "$cid" ] || return 0
+  read -r created started wd < <(docker inspect -f '{{.Created}} {{.State.StartedAt}} {{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$cid")
+  cr=$(date -d "$created" +%s 2>/dev/null || echo 0); st=$(date -d "$started" +%s 2>/dev/null || echo 0)
+  since=$(( $(date +%s) - 86400 )); boot=$(date -d "$(uptime -s 2>/dev/null)" +%s 2>/dev/null || echo 0); here=$(pwd -P)
+  if [ "$cr" -ge "$since" ]; then
+    if [ -n "$wd" ] && [ "$wd" != "$here" ]; then
+      warn "db recreated in the last 24 h: $(date -d "$created" '+%a %d %b %H:%M'), by a compose command run in $wd (not this checkout: a worktree or test run)"
+    else
+      warn "db recreated in the last 24 h: $(date -d "$created" '+%a %d %b %H:%M'), by docker compose up in this checkout after a config or image change (e.g. up.sh, docker-compose.yml)"
+    fi
+  elif [ "$st" -ge "$since" ]; then
+    if [ "$boot" -gt 0 ] && [ "$st" -ge "$boot" ] && [ $((st - boot)) -lt 600 ]; then
+      warn "db restarted in the last 24 h: $(date -d "$started" '+%a %d %b %H:%M'), after the reboot at $(date -d "@$boot" '+%a %H:%M') (restart policy)"
+    else warn "db restarted in the last 24 h: $(date -d "$started" '+%a %d %b %H:%M'), in place (docker restart or restart policy)"; fi
+  else ok "db up since $(date -d "$started" '+%a %d %b %H:%M') (not recreated in the last 24 h)"; fi
+}
+
 section "Twin services"
 if docker info >/dev/null 2>&1; then
   running=$(docker compose --profile https --profile backup ps --services --filter status=running 2>/dev/null | xargs)
   [ -n "$running" ] && ok "running: $running" || printf '  -     nothing running (bash scripts/up.sh)\n'
   web_restarts
-  docker volume ls -q | grep -q "_pgdata$" && ok "database volume exists ($(docker volume ls -q | grep '_pgdata$' | tr '\n' ' '))" || printf '  -     no database volume yet (first up.sh creates it)\n'
+  db_recreated
+  docker volume ls -q | grep "_pgdata$" | grep -qv "^nymbus-test-" && ok "database volume exists ($(docker volume ls -q | grep '_pgdata$' | grep -v '^nymbus-test-' | tr '\n' ' '))" || printf '  -     no database volume yet (first up.sh creates it)\n'
 fi
 
 printf '\n%s\n' "$([ $fails -eq 0 ] && echo 'doctor: nothing to fix.' || echo "doctor: $fails thing(s) to fix (FIX lines above).")"

@@ -11,8 +11,16 @@ git diff --quiet HEAD --
 $dirty = if ($LASTEXITCODE -ne 0) { " (with uncommitted changes)" } else { "" }
 Write-Output "Local CI gate on $commit$dirty"
 
+# Never the live stack: own Compose project per branch (own db container and volume), own database name.
+$slug = ((git rev-parse --abbrev-ref HEAD).ToLower() -replace '[^a-z0-9]', '-' -replace '-+', '-').Trim('-')
+if ($slug.Length -gt 40) { $slug = $slug.Substring(0, 40) }
+if (-not $slug) { $slug = "detached" }
+$env:COMPOSE_PROJECT_NAME = "nymbus-test-$slug"
+$env:POSTGRES_DB = "nymbus_test"
+Write-Output "Test stack: Compose project $env:COMPOSE_PROJECT_NAME, database $env:POSTGRES_DB"
+
 $ErrorActionPreference = "Continue"
-$out = docker compose run --rm -T web sh -c "pytest -q -rf -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1 | ForEach-Object { "$_" }
+$out = docker compose run --rm -T -e TWIN_WEB_LOG= -e POSTGRES_DB=nymbus_test web sh -c "pytest -q -rf -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1 | ForEach-Object { "$_" }
 $status = $LASTEXITCODE
 # Keep the names of failed tests (only the summary goes to ci-local-last.txt), so a flaky failure can be traced.
 $failed = @($out | Select-String -Pattern "^FAILED " | ForEach-Object { $_.Line })
