@@ -910,3 +910,13 @@ def test_seated_time_grows_only_while_seen_sitting(page_url):
       for(let s=120;s>=1;s--){S.seenT=t0-s*1000;M.presence(t0-s*1000);}   // seen sitting for 2 min
       M.run(false);return S.sitAcc;}""")
     assert 118 <= r <= 120
+
+
+def test_camera_labels_are_short_and_see_through(page_url):
+    """Camera preview labels: just "A" / "B" on the video, semi-transparent; the device name is on hover."""
+    out = _fs_run(page_url, """()=>{const r={};for(const id of ['tagA','tagB']){const e=document.getElementById(id),
+      bg=getComputedStyle(e).backgroundColor,a=+(bg.match(/rgba?\\(([^)]+)\\)/)[1].split(',')[3]??1);
+      r[id]={text:e.textContent,title:e.title,alpha:a};}return r;}""")
+    assert out["tagA"]["text"] == "A" and out["tagB"]["text"] == "B"
+    assert out["tagA"]["title"].startswith("Camera A") and out["tagB"]["title"].startswith("Camera B")
+    assert out["tagA"]["alpha"] <= 0.4 and out["tagB"]["alpha"] <= 0.4
