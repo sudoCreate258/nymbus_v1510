@@ -31,8 +31,9 @@ Published from `develop` by `.github/workflows/pages.yml`; details in `apps/dtom
 | Training log | Strength sessions and sets; weekly volume, RIR, deloads | `manage.py ingest_training_csv` |
 | Posture (dtom) | Camera twin in the browser (`apps/dtom`): posture, joint load, fatigue. Sends 1-minute `twin_minute` summaries (minute log version v5) to `/api/twin/minute` | dtom page, `import_twin_capture`; erase a window with `erase_dtom` (dry run first) |
 | Wearables | Samsung Health daily export (`WearableDay`) | `manage.py import_samsung_health` |
+| Insoles | Two FSRs per foot on an ESP32 (`firmware/insole`), 50 Hz raw counts as `insole_batch` records (own stream, not minutes); every force is an estimate tagged with device and firmware, from a T-INS-1 `insole_calibration` | tablet relay `tools/insole_relay.py` -> dtom `:8443/api/insole` -> `/api/twin/insole`; `manage.py add_insole_calibration` |
 
-Probes, chess, zone, training and dtom have manifests in `modules/*/module.json`; the Samsung import has none. Records are immutable; see `docs/DATA_MODEL.md`.
+Probes, chess, zone, training and dtom have manifests in `modules/*/module.json`; the Samsung import and the insoles have none. Records are immutable; see `docs/DATA_MODEL.md`.
 
 ## Run
 

@@ -60,11 +60,14 @@ def registry():
 CORE = "core"
 CORE_CATEGORIES = {"daily_snapshot": "daily_metrics", "wearable_day": "daily_metrics", "weekly_check": "wellbeing",
                    # dtom (027): posture, load and face estimates from the owner's cameras
-                   "twin_capture": "posture", "posture_sample": "posture", "twin_minute": "posture"}
+                   "twin_capture": "posture", "posture_sample": "posture", "twin_minute": "posture",
+                   # insoles (K3): raw foot-pressure readings and their bench calibrations; its own stream
+                   "insole_batch": "foot_pressure", "insole_calibration": "foot_pressure"}
 CATEGORY_LABELS = {
     "daily_metrics": "Daily metrics (sleep, heart rate, body composition)",
     "wellbeing": "Wellbeing (weekly check)",
     "posture": "Posture and load (dtom estimates)",
+    "foot_pressure": "Foot pressure (insole estimates)",
     "probes": "Cognitive probes",
     "work": "Work blocks and resets",
     "discomfort": "Discomfort checks",

@@ -374,6 +374,54 @@ One chess game from the owner's Twin Coach export (040; spec 026 R17), kind ches
 | `san` | JSON | optional |  | OMIT_IF_NULL Moves in SAN, as a list of strings. |
 | `opponent_hash` | text (max 64) | optional |  | OMIT_IF_NULL |
 
+### InsoleBatch (`insole_batch`)
+
+About one second of one insole (K3): the raw ADC packets of one device and foot, as the tablet relay sent them (nymbus.insole_batch.v1). Its own record type: insoles are a separate stream, never minute fields. Every value is an estimate (`estimate` is always true) of `device` running `fw_version`; forces are computed on read from InsoleCalibration (twin_metrics.insole), never stored. Idempotent on (device, foot, t_first).
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `source` | text (max 16) | default `insole_relay` |  |  |
+| `device` | text (max 32) | required |  |  |
+| `foot` | text (max 1) | required | one of: `L`, `R` |  |
+| `fw_version` | text (max 32) | required |  |  |
+| `estimate` | bool | default `True` |  | Always true: uncalibrated hobby FSRs. |
+| `t_first` | datetime (UTC) | required |  | Relay receive time of the first packet. |
+| `t_last` | datetime (UTC) | required |  | Relay receive time of the last packet. |
+| `packets` | JSON | required |  | [{seq, t_ms, t_recv, raw, sat}] as sent; raw = ADC counts, sat = at ADC max. |
+
+Rules:
+- Its own stream: never a minute field. `estimate` is always true; `device` and `fw_version` tag every value.
+- `packets` hold raw ADC counts (0..4095) and `sat` (1 = at ADC max, saturated); forces are computed on read from InsoleCalibration and never stored.
+- Idempotent on (`device`, `foot`, `t_first`): a resend is a duplicate, different content a conflict.
+
+### InsoleCalibration (`insole_calibration`)
+
+Calibration of one insole sensor (K3, bench test T-INS-1): known loads and the raw reading each gave. A re-calibration is a new record; the newest `measured_at` for (device, foot, sensor) is the one used.
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `device` | text (max 32) | required |  |  |
+| `foot` | text (max 1) | required | one of: `L`, `R` |  |
+| `sensor` | text (max 8) | required | one of: `heel`, `ball`, `spare1`, `spare2` |  |
+| `fw_version` | text (max 32) | required |  |  |
+| `method` | text (max 16) | default `T-INS-1` |  |  |
+| `measured_at` | datetime (UTC) | required |  |  |
+| `points` | JSON | required |  | [{"load_n": 4.9, "raw": 2600, "label": "bottle_500ml"}, ...] |
+
+Rules:
+- At least 2 points; `raw` rises strictly with `load_n`; no saturated point. The newest `measured_at` per (`device`, `foot`, `sensor`) is used.
+- A force outside the calibrated range, or from a saturated reading, is null with a flag (no extrapolation).
+
 ### Grant (`grant`)
 
 Permission for one simulated recipient to read one data category, for a stated purpose.

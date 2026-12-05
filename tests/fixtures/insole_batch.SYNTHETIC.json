@@ -1,0 +1,87 @@
+{
+ "schema": "nymbus.insole_batch.v1",
+ "device": "esp32-a1b2c3",
+ "foot": "L",
+ "packets": [
+  {
+   "foot": "L",
+   "seq": 0,
+   "t_ms": 5000,
+   "t_recv": 1768230000000,
+   "raw": [
+    820,
+    40
+   ],
+   "sat": [
+    0,
+    0
+   ],
+   "device": "esp32-a1b2c3",
+   "fw_version": "0.1.0"
+  },
+  {
+   "foot": "L",
+   "seq": 1,
+   "t_ms": 5020,
+   "t_recv": 1768230000020,
+   "raw": [
+    1500,
+    60
+   ],
+   "sat": [
+    0,
+    0
+   ],
+   "device": "esp32-a1b2c3",
+   "fw_version": "0.1.0"
+  },
+  {
+   "foot": "L",
+   "seq": 2,
+   "t_ms": 5040,
+   "t_recv": 1768230000040,
+   "raw": [
+    2300,
+    90
+   ],
+   "sat": [
+    0,
+    0
+   ],
+   "device": "esp32-a1b2c3",
+   "fw_version": "0.1.0"
+  },
+  {
+   "foot": "L",
+   "seq": 3,
+   "t_ms": 5060,
+   "t_recv": 1768230000060,
+   "raw": [
+    3100,
+    120
+   ],
+   "sat": [
+    0,
+    0
+   ],
+   "device": "esp32-a1b2c3",
+   "fw_version": "0.1.0"
+  },
+  {
+   "foot": "L",
+   "seq": 4,
+   "t_ms": 5080,
+   "t_recv": 1768230000080,
+   "raw": [
+    4095,
+    150
+   ],
+   "sat": [
+    1,
+    0
+   ],
+   "device": "esp32-a1b2c3",
+   "fw_version": "0.1.0"
+  }
+ ]
+}

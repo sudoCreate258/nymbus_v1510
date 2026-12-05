@@ -984,6 +984,81 @@ class WearableDay(ProvenancedRecord):
                 raise ValidationError({"stages_min": "minutes per stage (awake, light, deep, rem)"})
 
 
+class InsoleBatch(ProvenancedRecord):
+    """About one second of one insole (K3): the raw ADC packets of one device and foot, as the tablet relay sent them
+    (nymbus.insole_batch.v1). Its own record type: insoles are a separate stream, never minute fields.
+    Every value is an estimate (`estimate` is always true) of `device` running `fw_version`; forces are computed on
+    read from InsoleCalibration (twin_metrics.insole), never stored. Idempotent on (device, foot, t_first)."""
+
+    record_kind = "insole_batch"
+    SCHEMA = "nymbus.insole_batch.v1"
+
+    source = models.CharField(max_length=16, default="insole_relay")
+    device = models.CharField(max_length=32)
+    foot = models.CharField(max_length=1, choices=[("L", "left"), ("R", "right")])
+    fw_version = models.CharField(max_length=32)
+    estimate = models.BooleanField(default=True, help_text="Always true: uncalibrated hobby FSRs.")
+    t_first = models.DateTimeField(help_text="Relay receive time of the first packet.")
+    t_last = models.DateTimeField(help_text="Relay receive time of the last packet.")
+    packets = models.JSONField(help_text="[{seq, t_ms, t_recv, raw, sat}] as sent; raw = ADC counts, sat = at ADC max.")
+
+    class Meta:
+        ordering = ["-t_first"]
+
+    def __str__(self):
+        return f"insole {self.device} {self.foot} {self.t_first:%Y-%m-%d %H:%M:%S} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.insole import InsoleError, check_batch, ms_to_dt
+
+        if self.estimate is not True:
+            raise ValidationError({"estimate": "insole values are always estimates"})
+        doc = {"schema": self.SCHEMA, "device": self.device, "foot": self.foot,
+               "packets": [{**p, "device": self.device, "foot": self.foot, "fw_version": self.fw_version}
+                           for p in self.packets] if isinstance(self.packets, list) else self.packets}
+        try:
+            groups = check_batch(doc)
+        except InsoleError as exc:
+            raise ValidationError({"packets": str(exc)})
+        packets = groups[0][1]
+        if (self.t_first, self.t_last) != (ms_to_dt(packets[0]["t_recv"]), ms_to_dt(packets[-1]["t_recv"])):
+            raise ValidationError("t_first and t_last must be the first and last packet's t_recv")
+
+
+class InsoleCalibration(ProvenancedRecord):
+    """Calibration of one insole sensor (K3, bench test T-INS-1): known loads and the raw reading each gave.
+    A re-calibration is a new record; the newest `measured_at` for (device, foot, sensor) is the one used."""
+
+    record_kind = "insole_calibration"
+
+    device = models.CharField(max_length=32)
+    foot = models.CharField(max_length=1, choices=[("L", "left"), ("R", "right")])
+    sensor = models.CharField(max_length=8, choices=[(s, s) for s in ("heel", "ball", "spare1", "spare2")])
+    fw_version = models.CharField(max_length=32)
+    method = models.CharField(max_length=16, default="T-INS-1")
+    measured_at = models.DateTimeField()
+    points = models.JSONField(help_text='[{"load_n": 4.9, "raw": 2600, "label": "bottle_500ml"}, ...]')
+
+    class Meta:
+        ordering = ["-measured_at"]
+
+    def __str__(self):
+        return f"insole calibration {self.device} {self.foot} {self.sensor} {self.measured_at:%Y-%m-%d}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.insole import SAFE, InsoleError, check_points
+
+        for name in ("device", "fw_version"):
+            if not SAFE.match(getattr(self, name) or ""):
+                raise ValidationError({name: "1-32 characters of A-Z a-z 0-9 . _ -"})
+        try:
+            check_points(self.points)
+        except InsoleError as exc:
+            raise ValidationError({"points": str(exc)})
+
+
 class ChessGame(ProvenancedRecord):
     """One chess game from the owner's Twin Coach export (040; spec 026 R17), kind chess_game.
 
