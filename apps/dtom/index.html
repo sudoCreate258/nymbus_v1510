@@ -36,8 +36,9 @@
   body.showcams .cam video{opacity:1}
   .cam canvas.src{display:none;width:100%;height:100%;object-fit:cover;opacity:0;transform-origin:0 0}
   body.showcams .cam canvas.src{opacity:1}
-  .cam .tag{position:absolute;left:6px;top:6px;font-size:11px;background:rgba(0,0,0,.6);padding:2px 6px;border-radius:6px}
-  .cam .tag.primary{background:var(--accent);color:#0b1408}
+  .cam .tag{position:absolute;left:4px;top:4px;font-size:11px;font-weight:600;line-height:1;background:rgba(0,0,0,.35);color:rgba(238,243,238,.85);padding:2px 5px;border-radius:5px;pointer-events:auto;cursor:default}
+  .cam .tag.primary{background:rgba(126,217,87,.55);color:#0b1408}
+  .cam .tag.off{opacity:.5}
   table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
   td,th{padding:3px 6px;border-bottom:1px solid var(--line);text-align:right}
   td:first-child,th:first-child{text-align:left} th{color:var(--dim);font-weight:500;font-size:12px}
@@ -164,8 +165,8 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
         B <select id="zB"><option value="auto">auto (follows you)</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="3">3×</option></select></label>
     </div>
     <div class="cams">
-      <div class="cam"><video id="vA" playsinline muted></video><canvas class="ov" id="ovA"></canvas><span class="tag" id="tagA">Camera A</span></div>
-      <div class="cam"><video id="vB" playsinline muted></video><canvas class="ov" id="ovB"></canvas><span class="tag" id="tagB">Camera B</span></div>
+      <div class="cam"><video id="vA" playsinline muted></video><canvas class="ov" id="ovA"></canvas><span class="tag" id="tagA" title="Camera A">A</span></div>
+      <div class="cam"><video id="vB" playsinline muted></video><canvas class="ov" id="ovB"></canvas><span class="tag" id="tagB" title="Camera B">B</span></div>
     </div>
     <div id="camTips" style="margin:6px 0;line-height:1.5"></div>
     <div class="row muted" id="netRow"><label>phone link (for the network study) <select id="netLink"><option value="usb-adb">USB, adb reverse (T1)</option><option value="usb-tether">USB tether (T2)</option><option value="wifi" selected>Wi-Fi (T3)</option><option value="hotspot">mobile hotspot (T4)</option><option value="cloud">cloud relay (T5)</option></select></label></div>
@@ -967,12 +968,12 @@ async function start(){
     const n=await listCams(); if(n<2) status('Only one camera found — running single-camera mode.','warn');
     $('modelState').textContent='model: loading…';
     for(const c of CAMS){
-      if(c===CAMS[1] && (n<2 || CAMS[1].sel.value===CAMS[0].sel.value)){c.off=true;c.tag.textContent='Camera B (off)';continue;}
+      if(c===CAMS[1] && (n<2 || CAMS[1].sel.value===CAMS[0].sel.value)){c.off=true;c.tag.textContent='B';c.tag.title='Camera B (off)';c.tag.classList.add('off');continue;}
       c.off=false;
       c.stream=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:c.sel.value},width:{ideal:1920},height:{ideal:1080}},audio:false});
       c.video=c.vid; c.video.srcObject=c.stream; await c.video.play();
       c.lm=await makeLandmarker(); c.lastTs=-1; c.res=null; c.od=await makeDetector();
-      c.tag.textContent='Camera '+c.key+' · '+(c.sel.selectedOptions[0]?.textContent||'').slice(0,28);
+      c.tag.textContent=c.key;c.tag.title='Camera '+c.key+' · '+(c.sel.selectedOptions[0]?.textContent||'');c.tag.classList.remove('off');   // short label on the video; device name on hover and in the dropdown
     }
     faceLM=await makeFace();
     $('modelState').textContent='model: ready';
