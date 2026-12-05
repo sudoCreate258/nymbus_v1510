@@ -17,7 +17,12 @@ import django  # noqa: E402
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "twin.settings")
 django.setup()
 
+from django.conf import settings  # noqa: E402
 from django.db import connection  # noqa: E402
+
+from twin.test_guard import check  # noqa: E402
+
+check(settings.DATABASES["default"])  # never on the live db container (it would end the live app's sessions too)
 
 with connection.cursor() as cursor:
     cursor.execute(

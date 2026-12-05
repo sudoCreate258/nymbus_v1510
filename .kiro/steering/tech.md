@@ -38,4 +38,5 @@ nba_smartboy/
 - Commands Kiro should use:
   - `docker compose up -d --build`
   - `docker compose exec web python manage.py migrate`
-  - `docker compose exec web pytest`
+  - `sh scripts/ci-local.sh` for tests (own Compose project `nymbus-test-<branch>` and database `nymbus_test`).
+    Never `docker compose exec web pytest`: that is the live container, and the test guard refuses it.

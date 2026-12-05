@@ -26,7 +26,7 @@ def test_compose_rotates_docker_logs_and_web_writes_a_host_log():
     for name, svc in d["services"].items():
         assert svc["logging"] == {"driver": "json-file", "options": {"max-size": "10m", "max-file": "5"}}, name
     assert d["services"]["web"]["environment"]["TWIN_WEB_LOG"] == "/app/logs/web.log"  # on the .:/app bind mount
-    assert "-e TWIN_WEB_LOG= web" in (ROOT / "scripts" / "ci-local.sh").read_text()  # tests never write the real log
+    assert "-e TWIN_WEB_LOG= " in (ROOT / "scripts" / "ci-local.sh").read_text()  # tests never write the real log
     assert "logs/" in (ROOT / ".gitignore").read_text().split()
 
 

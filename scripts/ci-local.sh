@@ -13,6 +13,16 @@ if ! git diff --quiet HEAD -- 2>/dev/null; then
   dirty=" (with uncommitted changes)"
 fi
 echo "Local CI gate on $commit$dirty"
+
+# Never the live stack: its own Compose project per branch (own db container, network and pgdata volume) and its own
+# database name. Set unconditionally, so an exported COMPOSE_PROJECT_NAME can't point the gate at the live twin.
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+slug=$(printf '%s' "$branch" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//' | cut -c1-40)
+COMPOSE_PROJECT_NAME="nymbus-test-${slug:-detached}"
+POSTGRES_DB=nymbus_test  # interpolated into the test project's db service
+export COMPOSE_PROJECT_NAME POSTGRES_DB
+case "$COMPOSE_PROJECT_NAME" in nymbus-test-*) ;; *) echo "Local CI gate: refusing project $COMPOSE_PROJECT_NAME"; exit 1;; esac
+echo "Test stack: Compose project $COMPOSE_PROJECT_NAME, database $POSTGRES_DB"
 mkdir -p .agents  # host-owned before containers write into it (on Linux they write as root)
 
 # One gate at a time: two runs share the same test database and break each other
@@ -27,16 +37,17 @@ if ! mkdir "$lock" 2>/dev/null; then
   rm -rf "$lock"; mkdir "$lock"  # left over from a killed run
 fi
 echo $$ > "$lock/pid"
-trap 'rm -rf "$lock"' EXIT INT TERM
+# on exit: drop the lock and stop the test project's containers (its volume stays for the next run)
+trap 'docker compose -p "$COMPOSE_PROJECT_NAME" down --remove-orphans >/dev/null 2>&1; rm -rf "$lock"' EXIT INT TERM
 # A gate killed partway (e.g. a push timed out) leaves its one-off test container running on the test database.
 # With the lock held, no other gate is live, so any leftover one-off web container is an orphan: remove it.
-orphans=$(docker ps -q --filter "name=$(basename "$(pwd)")-web-run-" 2>/dev/null)
+orphans=$(docker ps -q --filter "name=$COMPOSE_PROJECT_NAME-web-run-" 2>/dev/null)
 if [ -n "$orphans" ]; then
   echo "Local CI gate: removing leftover test container(s) from a killed run"
   docker rm -f $orphans >/dev/null
 fi
 
-out=$(docker compose run --rm -T -e TWIN_WEB_LOG= web sh -c "python scripts/reset_test_db.py && pytest -q -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1)
+out=$(docker compose run --rm -T -e TWIN_WEB_LOG= -e POSTGRES_DB="$POSTGRES_DB" web sh -c "python scripts/reset_test_db.py && pytest -q -p no:cacheprovider && python manage.py makemigrations --check --dry-run && python manage.py render_service_worker --out .agents/sw-rendered.js" 2>&1)
 status=$?
 if [ $status -eq 0 ]; then
   # JavaScript syntax (official node image; the scripts are not run in a browser here).
