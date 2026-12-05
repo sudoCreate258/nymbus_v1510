@@ -20,6 +20,17 @@
 - Path: dtom server `/api/insole` (port 8443, before the pairing-code check) forwards body + token unchanged to
   `NYMBUS_APP_URL` (default `http://127.0.0.1:8000`) `/api/twin/insole`; the app refuses any request with an Origin
   header. The app itself stays on 127.0.0.1.
+### Insole relay auth and path (builder, K2, 2026-12-05)
+- "Reuse the existing dtom phone-link token" read as **`DTOM_INGEST_TOKEN`** (the `X-Nymbus-Token` dtom already sends
+  with minutes). The phone pairing code is not a token that can be reused: `apps/dtom/server.py` makes a new random
+  6-digit code at every start, so a relay that buffers across lazarus restarts can't hold it. No new pairing flow.
+- Issued: the owner puts it in lazarus's `.env` (`scripts/env-init.sh`); on the tablet it lives in `~/.nymbus/token`
+  (chmod 600; the relay refuses a file others can read). Revoke: change `DTOM_INGEST_TOKEN` in `.env` and recreate
+  `web` (`bash scripts/up.sh`); every holder (dtom pages, the relay) gets 401 until given the new one. The relay
+  keeps its buffer on 401 and never logs the token.
+- Path: tablet relay -> Tailscale -> lazarus dtom server `https://<lazarus tailscale IP>:8443/api/insole` (the one
+  port open beyond 127.0.0.1), which forwards to the app (K3). The relay pins dtom's self-signed certificate
+  (`--cafile`), with no host-name check (its names don't include the Tailscale IP).
 
 ### 040 chess probe records (planner decision, 2026-11-28; builder notes)
 - Settled the open question "040 chess probe records": a new record type `ChessGame` (`chess_game`, source `chess`), not `ProbeSession` (its required `started_at` and puzzle metrics do not fit games). Nullable fields are in `OMIT_IF_NULL`; append-only trigger in migration `core/0022`.
