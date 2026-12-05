@@ -9,6 +9,18 @@
 - 2026-11-11 — Milestones re-cut to fit Nymbus phase 1: M5 = simulated payout ledger (closes the phase 1 gate); hardening moves to M6.
 - 2026-11-11 — Ingestion is adapter-based: screenshot-parser YAML now, direct exports/APIs as later adapters.
 
+### Insole adapter (builder, K3, 2026-12-05)
+- Two record types, never minute fields (minute freeze to 10 Dec; insoles are their own stream):
+  `insole_batch` (`nymbus.insole_batch.v1`, one per device, foot and ~1 s relay batch; raw ADC counts + `sat`;
+  `estimate` always true; `device`, `fw_version` on every record; idempotent on device, foot, first `t_recv`) and
+  `insole_calibration` (T-INS-1 points per device, foot, sensor; newest `measured_at` wins; re-calibration = new record).
+  Category `foot_pressure`. Migration `core/0023` (append-only triggers).
+- Forces are computed on read (`twin_metrics.insole.force_estimate`), never stored: straight lines between calibration
+  points; saturated, outside the calibrated range or uncalibrated = null with a flag (no extrapolation).
+- Path: dtom server `/api/insole` (port 8443, before the pairing-code check) forwards body + token unchanged to
+  `NYMBUS_APP_URL` (default `http://127.0.0.1:8000`) `/api/twin/insole`; the app refuses any request with an Origin
+  header. The app itself stays on 127.0.0.1.
+
 ### 040 chess probe records (planner decision, 2026-11-28; builder notes)
 - Settled the open question "040 chess probe records": a new record type `ChessGame` (`chess_game`, source `chess`), not `ProbeSession` (its required `started_at` and puzzle metrics do not fit games). Nullable fields are in `OMIT_IF_NULL`; append-only trigger in migration `core/0022`.
 - Identity is `game_id`: same content is skipped, changed content is a Supersession that keeps the old values for fields the new file lacks. Import: `import_chess_games --file <path>`, both shapes of spec 026 R16.

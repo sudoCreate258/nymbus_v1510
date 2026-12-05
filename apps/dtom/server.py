@@ -7,7 +7,7 @@ The phone runs pose estimation in its own browser and sends ONLY joint positions
 (33 points x 4 numbers, ~10 times a second). No video or images leave the phone.
 Nothing is written to disk except a self-signed certificate in ./certs/.
 """
-import ipaddress, json, os, secrets, socket, ssl, subprocess, sys, threading, time
+import ipaddress, json, os, secrets, socket, ssl, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
@@ -19,6 +19,10 @@ PHONES = {}          # phone IP -> {"cam": "C", "last": {...}}; up to 6 phones (
 LETTERS = "CDEFGH"
 LOCK = threading.Condition()
 MAX_BODY = 64 * 1024
+# Insole relay (K2/K3): POST /api/insole on this server's phone port (8443; lazarus's Tailscale IP) is forwarded,
+# unread except for its size, to the app's insole ingest, which stays on 127.0.0.1. The app checks the token
+# (X-Nymbus-Token = DTOM_INGEST_TOKEN); this server passes it on and never logs or stores it.
+APP_INSOLE_URL = os.environ.get("NYMBUS_APP_URL", "http://127.0.0.1:8000").rstrip("/") + "/api/twin/insole"
 
 # P1 link label from the path a phone's samples actually arrive on (values match the page's "phone link" selector).
 # adb reverse arrives from localhost; Android USB tether 192.168.42.x; hotspots: Android 192.168.43.x,
@@ -115,7 +119,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=str(HERE), **kw)
 
     def log_message(self, fmt, *args):
-        if "/api/landmarks" not in str(args[0] if args else ""):
+        if not any(k in str(args[0] if args else "") for k in ("/api/landmarks", "/api/insole")):  # 10-50 Hz streams
             sys.stderr.write("%s - %s\n" % (self.client_address[0], fmt % args))
 
     def local(self):
@@ -180,6 +184,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path == "/api/insole":  # before the pairing-code check: the relay uses the ingest token, not the code
+            return self.forward_insole()
         data = self.read_json()
         if data is None or str(data.get("code")) != CODE:
             return self.json(403, {"ok": False, "error": "wrong pairing code"})
@@ -225,6 +231,36 @@ class Handler(SimpleHTTPRequestHandler):
                 LOCK.notify_all()
             return self.json(200, {"ok": True, "t": time.time() * 1000})
         return self.send_error(404)
+
+
+def forward_insole(handler, url=None):
+    """Pass one insole batch to the app unchanged (body, Content-Type, X-Nymbus-Token) and its answer back."""
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = -1
+    if n <= 0 or n > MAX_BODY:
+        return handler.json(413, {"ok": False, "error": f"1 to {MAX_BODY} bytes"})
+    body = handler.rfile.read(n)
+    req = urllib.request.Request(url or APP_INSOLE_URL, data=body, method="POST", headers={
+        "Content-Type": handler.headers.get("Content-Type", ""),
+        "X-Nymbus-Token": handler.headers.get("X-Nymbus-Token", "")})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            code, reply = resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        code, reply = e.code, e.read()
+    except OSError:
+        return handler.json(502, {"ok": False, "error": "the Nymbus app is not reachable from dtom"})
+    handler.send_response(code)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(reply)))
+    handler.end_headers()
+    handler.wfile.write(reply)
+
+
+Handler.forward_insole = forward_insole
 
 
 def serve(server):

@@ -1,4 +1,6 @@
 """M6-T1: the database refuses UPDATE and DELETE on every record table, Supersession and the ledger (R1)."""
+import json
+
 import pytest
 from django.db import DatabaseError, connection, transaction
 
@@ -25,6 +27,10 @@ def mike(db):
     call_command("import_samsung_health", str(SAMSUNG), stdout=StringIO())  # 031: wearable_day rows
     call_command("import_chess_games", file=str(Path(__file__).resolve().parent / "fixtures" / "chess_games.SYNTHETIC.json"),
                  stdout=StringIO(), stderr=StringIO())  # 040: chess_game rows
+    from core.services.insole import store_batch  # K3: insole_batch + insole_calibration rows
+    store_batch(json.loads((Path(__file__).resolve().parent / "fixtures" / "insole_batch.SYNTHETIC.json").read_text()), m)
+    call_command("add_insole_calibration", "--device", "esp32-a1b2c3", "--foot", "L", "--sensor", "heel", "--fw",
+                 "0.1.0", "--point", "none:0:300", "--point", "bottle_1l:9.8:3400", stdout=StringIO())
     return m
 
 

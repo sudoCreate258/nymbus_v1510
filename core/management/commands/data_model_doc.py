@@ -27,6 +27,8 @@ from core.models import (
     PostureSample,
     TwinMinute,
     WearableDay,
+    InsoleBatch,
+    InsoleCalibration,
     ChessGame,
     WeeklyCheck,
     WorkBlock,
@@ -35,7 +37,7 @@ from ledger.models import AccessEvent, Grant, Revocation
 
 PATH = Path(settings.BASE_DIR) / "docs" / "DATA_MODEL.md"
 RECORDS = [DailySnapshot, ProbeSession, WorkBlock, DiscomfortCheck, Reset, WeeklyCheck, TrainingSession, TrainingSet,
-           TwinCapture, PostureSample, TwinMinute, WearableDay, ChessGame, Grant, Revocation, AccessEvent]
+           TwinCapture, PostureSample, TwinMinute, WearableDay, ChessGame, InsoleBatch, InsoleCalibration, Grant, Revocation, AccessEvent]
 OTHER = [Contributor, Supersession, ProbeBaseline, Erasure]
 
 # Rules that live in clean()/save() rather than in field definitions. Keep in step with core/models.py.
@@ -65,6 +67,15 @@ MODEL_RULES = {
         "`order` is unique among current sets of the session, including sets attached to earlier versions of a corrected session.",
         "`exercise` is lower-cased, trimmed and inner whitespace collapsed before hashing.",
         "`joint_pain_area` requires `joint_pain`. `joint_pain >= 2` is a stop signal in the training report.",
+    ],
+    InsoleBatch: [
+        "Its own stream: never a minute field. `estimate` is always true; `device` and `fw_version` tag every value.",
+        "`packets` hold raw ADC counts (0..4095) and `sat` (1 = at ADC max, saturated); forces are computed on read from InsoleCalibration and never stored.",
+        "Idempotent on (`device`, `foot`, `t_first`): a resend is a duplicate, different content a conflict.",
+    ],
+    InsoleCalibration: [
+        "At least 2 points; `raw` rises strictly with `load_n`; no saturated point. The newest `measured_at` per (`device`, `foot`, `sensor`) is used.",
+        "A force outside the calibrated range, or from a saturated reading, is null with a flag (no extrapolation).",
     ],
     Grant: [
         "`purpose` must not be blank; `end`, when set, must be after `start` (also a database constraint).",
