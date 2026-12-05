@@ -38,6 +38,12 @@ if ($status -eq 0) {
     $status = $LASTEXITCODE
     $out = @($out) + @($js)
 }
+if ($status -eq 0) {
+    # Insole firmware (K1): both feet build + packet encoder host tests (docker run, never compose).
+    $fw = docker run --rm -e SRC=/src -v "$((Get-Location).Path)/firmware/insole:/src:ro" -v nymbus-test-pio:/root/.platformio python:3.12 sh -c "pip install -q -r /src/requirements-pio.txt && cp -r /src /tmp/fw && rm -rf /tmp/fw/.pio /tmp/fw/include/insole_local.h && cd /tmp/fw && pio run -e left -e right && pio test -e native" 2>&1 | ForEach-Object { "$_" }
+    $status = $LASTEXITCODE
+    $out = @($out) + @($fw | Select-Object -Last 3)
+}
 $out | Select-Object -Last 5 | Write-Output
 $summary = ($out | Select-String -Pattern "\d+ (passed|failed)" | Select-Object -Last 1).Line
 

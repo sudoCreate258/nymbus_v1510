@@ -57,6 +57,15 @@ if [ $status -eq 0 ]; then
   out="$out
 $js"
 fi
+if [ $status -eq 0 ]; then
+  # Insole firmware (K1): build both feet, host unit tests for the packet encoder. Plain docker run (never compose),
+  # toolchains cached in the volume nymbus-test-pio.
+  fw=$(sh scripts/firmware-check.sh 2>&1)
+  status=$?
+  [ $status -eq 0 ] && fw="Firmware OK: $(echo "$fw" | grep -E "test cases:" | tail -n 1 | tr -d '=' | xargs)" || fw=$(echo "$fw" | tail -n 30)
+  out="$out
+$fw"
+fi
 echo "$out" | tail -n 5
 summary=$(echo "$out" | grep -E "[0-9]+ (passed|failed)" | tail -n 1)
 
