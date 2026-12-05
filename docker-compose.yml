@@ -1,5 +1,13 @@
+# Docker's own container logs: rotated, kept across restarts (not across recreation: see TWIN_WEB_LOG below).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
+    logging: *logging
     image: postgres:16
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-twin}
@@ -15,6 +23,7 @@ services:
     restart: unless-stopped  # back after a reboot (Docker starts at boot); `docker compose stop` keeps it down
 
   web:
+    logging: *logging
     build: .
     image: twin-web:local  # one image for web, web-https and backup (update.ps1 rebuilds it once)
     command: python manage.py runserver 0.0.0.0:8000
@@ -22,6 +31,7 @@ services:
       - .env
     environment:
       POSTGRES_HOST: db
+      TWIN_WEB_LOG: /app/logs/web.log  # host ./logs/web.log: survives restarts and recreation (gitignored)
     ports:
       # This computer only, unless LAN mode is on (TWIN_LAN_HOST in .env, trusted home network only).
       - "${TWIN_LAN_HOST:-127.0.0.1}:8000:8000"
@@ -39,6 +49,7 @@ services:
   # gitignored, mounted read-only here only; the CA key lives outside the repository). Only this
   # process runs with TWIN_HTTPS=1 (secure cookies, HSTS).
   web-https:
+    logging: *logging
     build: .
     image: twin-web:local  # one image for web, web-https and backup (update.ps1 rebuilds it once)
     profiles: ["https"]
@@ -65,6 +76,7 @@ services:
   # The rclone config (with the crypt remote) stays outside the repository and is mounted
   # read-only into this service only; set RCLONE_CONFIG_HOST in .env (see docs/OPERATIONS.md).
   backup:
+    logging: *logging
     build: .
     image: twin-web:local  # one image for web, web-https and backup (update.ps1 rebuilds it once)
     profiles: ["backup"]

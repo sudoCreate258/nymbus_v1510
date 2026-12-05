@@ -11,3 +11,4 @@ backups
 backup-not-configured
 rclone.conf
 *.key
+logs
