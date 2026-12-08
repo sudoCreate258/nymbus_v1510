@@ -33,7 +33,8 @@ def _call(fn, *args):
 
 @server.tool(name="dtom_session_summary", annotations=READ_ONLY)
 def dtom_session_summary(date: str) -> dict:
-    """dtom summary for one local day (YYYY-MM-DD): minutes tracked, sitting time, load/fatigue per region
+    """dtom summary for one local day (YYYY-MM-DD, or 'latest' = the most recent day with measured minutes):
+    minutes tracked, sitting time, load/fatigue per region
     (neck, back, shL, shR), minutes above the load threshold, blink rate, screen time. All estimates."""
     return _call(T.session_summary, date)
 
@@ -43,6 +44,14 @@ def dtom_rom_trend(joint: str, weeks: int = 8) -> dict:
     """Weekly range-of-motion trend (degrees, estimate) for one joint, e.g. 'neck_flexion' or 'shoulder.flexion',
     over the last `weeks` ISO weeks. An unknown joint returns the list of available joints."""
     return _call(T.rom_trend, joint, weeks)
+
+
+@server.tool(name="dtom_asymmetry", annotations=READ_ONLY)
+def dtom_asymmetry(joint: str, weeks: int = 8) -> dict:
+    """Left vs right for one joint ('shoulder', 'elbow', 'hip', 'knee', 'ankle'), per ISO week over the last
+    `weeks` weeks, in one call. Uses range of motion when captures have both sides, else shoulder load;
+    `basis` says which ("rom" or "load"). All estimates."""
+    return _call(T.asymmetry, joint, weeks)
 
 
 @server.tool(name="dtom_overuse_hotspots", annotations=READ_ONLY)

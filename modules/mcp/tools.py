@@ -134,12 +134,23 @@ def _summary_est(s):
     }
 
 
+def latest_minute_date(ex):
+    """The most recent local date with at least one measured (non-gap) minute, or None."""
+    days = [ex.local_date(m["t_start"]) for m in _minutes(ex) if m.get("gap_reason") not in GAP_REASONS]
+    return max(days) if days else None
+
+
 def session_summary(ex, date):
-    try:
-        day = datetime.date.fromisoformat(str(date).strip())
-    except ValueError:
-        raise Invalid(f"date {date!r}: use YYYY-MM-DD") from None
     all_minutes = _minutes(ex)
+    if str(date).strip().lower() == "latest":
+        day = latest_minute_date(ex)
+        if day is None:
+            return {"status": "no_data", "date": "latest", "message": "No measured dtom minutes yet."}
+    else:
+        try:
+            day = datetime.date.fromisoformat(str(date).strip())
+        except ValueError:
+            raise Invalid(f"date {date!r}: use YYYY-MM-DD or 'latest'") from None
     minutes = [m for m in all_minutes if ex.local_date(m["t_start"]) == day]
     if not minutes:
         dates = sorted({ex.local_date(m["t_start"]) for m in all_minutes})
@@ -214,6 +225,121 @@ def rom_trend(ex, joint, weeks=8):
         change_deg_est=_r(filled[-1] - filled[0]) if len(filled) >= 2 else None,
         source_note="Range of motion from each dtom capture's body model (one value per capture export), "
                     "grouped by ISO week (Monday start). Minutes carry no range of motion.",
+        estimate_note=ESTIMATE_NOTE)
+
+
+SIDES = {"L": ("l ", "left ", "left_"), "R": ("r ", "right ", "right_")}
+LOAD_REGIONS = {"shoulder": ("shL", "shR")}  # minutes carry left/right load for the shoulders only
+
+
+def _side_ranges(rom, joint):
+    """{"L": deg, "R": deg} range of motion for a joint name ('shoulder', 'elbow'...) from one capture's body
+    model. The page stores "L shoulder": {"min", "max"} (range = max - min); a plain number is taken as the range."""
+    out = {}
+    for side, prefixes in SIDES.items():
+        for name, v in (rom or {}).items():
+            low = str(name).strip().lower()
+            if not any(low == p + joint for p in prefixes):
+                continue
+            if isinstance(v, dict) and all(isinstance(v.get(k), (int, float)) and not isinstance(v.get(k), bool)
+                                           for k in ("min", "max")):
+                out[side] = float(v["max"] - v["min"])
+            elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[side] = float(v)
+    return out
+
+
+def _sided_joints(ex):
+    names = set()
+    for f in ex.kind("twin_capture"):
+        rom = ((f.get("raw") or {}).get("body_model") or {}).get("range_of_motion_deg") if isinstance(f.get("raw"), dict) else None
+        for name in (rom or {}) if isinstance(rom, dict) else ():
+            low = str(name).strip().lower()
+            for prefixes in SIDES.values():
+                for p in prefixes:
+                    if low.startswith(p):
+                        names.add(low[len(p):])
+    return names
+
+
+def asymmetry(ex, joint, weeks=8):
+    """Left vs right per ISO week for one joint: range of motion when captures have it, else shoulder load."""
+    try:
+        weeks = int(weeks)
+    except (TypeError, ValueError):
+        raise Invalid("weeks must be a whole number") from None
+    if not 1 <= weeks <= MAX_WEEKS:
+        raise Invalid(f"weeks must be 1 to {MAX_WEEKS}")
+    joint = str(joint or "").strip().lower()
+    known = sorted(_sided_joints(ex) | set(LOAD_REGIONS))
+    if joint not in known:
+        raise Invalid(f"unknown joint {joint!r}; left/right joints: {', '.join(known)}")
+    last_monday = _monday(ex.anchor_date())
+    starts = [last_monday - datetime.timedelta(weeks=i) for i in range(weeks - 1, -1, -1)]
+    first = starts[0]
+
+    def week_of(day):
+        return _monday(day) if first <= day <= last_monday + datetime.timedelta(days=6) else None
+
+    rom_rows = {s: {"L": [], "R": []} for s in starts}
+    for f in ex.kind("twin_capture"):
+        raw = f.get("raw") if isinstance(f.get("raw"), dict) else {}
+        rom = (raw.get("body_model") or {}).get("range_of_motion_deg") if isinstance(raw.get("body_model"), dict) else None
+        if not isinstance(rom, dict) or not f.get("exported_at"):
+            continue
+        w = week_of(ex.local_date(f["exported_at"]))
+        if w is not None:
+            for side, deg in _side_ranges(rom, joint).items():
+                rom_rows[w][side].append(deg)
+    use_rom = any(r["L"] and r["R"] for r in rom_rows.values())
+
+    if use_rom:
+        basis, unit, values = "rom", "deg", rom_rows
+        source_note = ("Range of motion (max - min, degrees) from each dtom capture's body model, left vs right, "
+                       "grouped by ISO week (Monday start).")
+    elif joint in LOAD_REGIONS:
+        left, right = LOAD_REGIONS[joint]
+        values = {s: {"L": [], "R": []} for s in starts}
+        for m in _minutes(ex):
+            if m.get("gap_reason") in GAP_REASONS:
+                continue
+            w = week_of(ex.local_date(m["t_start"]))
+            loads = m.get("load_pct_avg") or {}
+            if w is not None:
+                for side, region in (("L", left), ("R", right)):
+                    v = loads.get(region)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        values[w][side].append(float(v))
+        if not any(v["L"] or v["R"] for v in values.values()):
+            return {"status": "no_data", "joint": joint,
+                    "message": f"No left/right range of motion for {joint} and no measured minutes with "
+                               f"{left}/{right} load in the last {weeks} week(s)."}
+        basis, unit = "load", "pct"
+        source_note = (f"No left/right range of motion for {joint} in these weeks, so this compares load instead: "
+                       f"mean of the minutes' load_pct_avg {left} vs {right} (measured minutes only), per ISO week.")
+    else:
+        return {"status": "no_data", "joint": joint,
+                "message": f"No left/right range of motion for {joint} in the last {weeks} week(s), and minutes "
+                           "carry left/right load for the shoulders only."}
+
+    rows = []
+    for s in starts:
+        lv, rv = _mean(values[s]["L"]), _mean(values[s]["R"])
+        both = lv is not None and rv is not None
+        bigger = max(abs(lv), abs(rv)) if both else None
+        rows.append({"week": s.isoformat(), "n_left": len(values[s]["L"]), "n_right": len(values[s]["R"]),
+                     f"left_{unit}_est": _r(lv), f"right_{unit}_est": _r(rv),
+                     f"diff_right_minus_left_{unit}_est": _r(rv - lv) if both else None,
+                     "asymmetry_pct_est": _r(100 * abs(rv - lv) / bigger) if both and bigger else (0.0 if both else None)})
+    filled = [r for r in rows if r["asymmetry_pct_est"] is not None]
+    return _envelope(
+        ex, joint=joint, basis=basis, basis_label={"rom": "range of motion", "load": "load"}[basis],
+        weeks=rows, weeks_with_both_sides=len(filled),
+        larger_side_latest=None if not filled else (
+            "equal" if filled[-1][f"diff_right_minus_left_{unit}_est"] == 0
+            else "right" if filled[-1][f"diff_right_minus_left_{unit}_est"] > 0 else "left"),
+        source_note=source_note,
+        note="asymmetry_pct = |right - left| / larger side x 100. Small differences are within camera noise.",
         estimate_note=ESTIMATE_NOTE)
 
 
