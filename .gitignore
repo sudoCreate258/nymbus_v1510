@@ -22,3 +22,8 @@ dist/
 # dtom Pages demo: MediaPipe files fetched by scripts/fetch-dtom-models.sh (not committed)
 apps/dtom/vendor/
 logs/
+# MCP server exports (modules/mcp): copies of personal data, never committed.
+data/mcp/
+
+# Claude/agent worktrees live inside the repo (not committed, not in images).
+.worktrees/

@@ -1,2 +1,4 @@
 # CI-only browser test dependency (not in the runtime image)
 playwright==1.65.2
+# MCP server SDK (modules/mcp; tests/test_mcp_server.py). Same pin as modules/mcp/Dockerfile.
+mcp==2.3.0
