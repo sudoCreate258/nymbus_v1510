@@ -1090,7 +1090,8 @@ function netSample(k,p){if(p.seq==null||p.t_cap==null)return;const N=NET[k]||(NE
   N.lastSeq=p.seq;N.n++;N.min.n++;const L=netLinkOf(p);N.link=L.link;N.linkSrc=L.src;
   if(p.off!=null){const cap=p.t_cap+p.off,e2e=Date.now()-cap,srv=p.t_recv!=null?p.t_recv-cap:null;
     if(e2e>-50&&e2e<10000){N.lat.push(e2e);N.min.lat.push(e2e);if(N.lat.length>300)N.lat.shift();}
-    if(N.log.length<100000)N.log.push([Date.now(),Math.round(e2e),srv==null?null:Math.round(srv),p.seq,L.link]);   // P1: one row per received sample
+    if(N.log.length<100000)N.log.push([Date.now(),Math.round(e2e),srv==null?null:Math.round(srv),p.seq,L.link,   // P1: one row per received sample
+      Math.round(p.off),p.rtt==null?null:Math.round(p.rtt),p.bytes==null?null:p.bytes]);   // v2: clock offset, best round trip, request body bytes
     if(srv!=null&&srv>-50&&srv<10000){N.srv.push(srv);if(N.srv.length>300)N.srv.shift();}}}
 const pct=(a,q)=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(q*s.length))];};
 function netText(k){const N=NET[k];if(!N||!N.lat.length)return '';const hz=N.n/Math.max(1,(Date.now()-N.t0)/1000),loss=100*N.gaps/Math.max(1,N.gaps+N.n);
@@ -2137,7 +2138,7 @@ function exportJSON(){
       range_of_motion_deg:Object.fromEntries(Object.entries(scan.rom).map(([k,r])=>[k,{min:Math.round(r.min),max:Math.round(r.max)}]))}:null,
     shadow_confidence:Object.fromEntries(Object.entries(JOINT_CENTER).map(([n,i])=>[n,Math.round(shadow.conf[i]*100)/100])),
     posture_seconds:{sitting:Math.round(pTime.sitting),standing:Math.round(pTime.standing)},coach_log:coach.log,face_log:FACE.log,posture_samples_v0:poseSamples,focus_region:FOCUS.region,samples,
-    net_session:DEMO?undefined:{schema:'nymbus.net_log.v1',columns:['t_page_ms','e2e_ms','cap_to_server_ms','seq','link'],cams:Object.fromEntries(Object.entries(NET).map(([k,N])=>[k,{n:N.n,lost:N.gaps,t0:N.t0,log:N.log}]))},
+    net_session:DEMO?undefined:{schema:'nymbus.net_log.v2',columns:['t_page_ms','e2e_ms','cap_to_server_ms','seq','link','off_ms','rtt_ms','bytes'],cams:Object.fromEntries(Object.entries(NET).map(([k,N])=>[k,{n:N.n,lost:N.gaps,t0:N.t0,log:N.log}]))},
     minutes:MINLOG};
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:'application/json'}));
   a.download='twin-capture-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json';a.click();URL.revokeObjectURL(a.href);

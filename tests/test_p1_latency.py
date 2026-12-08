@@ -5,17 +5,23 @@ import json
 from tools import p1_latency as p1
 
 COLS = ["t_page_ms", "e2e_ms", "cap_to_server_ms", "seq", "link"]
+COLS2 = COLS + ["off_ms", "rtt_ms", "bytes"]
 
 
-def export(tmp_path, name, cams):
+def export(tmp_path, name, cams, v2=False):
     path = tmp_path / name
-    path.write_text(json.dumps({"schema": "nymbus.twin_capture.v1",
-                                "net_session": {"schema": "nymbus.net_log.v1", "columns": COLS, "cams": cams}}))
+    net = {"schema": "nymbus.net_log.v2" if v2 else "nymbus.net_log.v1", "columns": COLS2 if v2 else COLS, "cams": cams}
+    path.write_text(json.dumps({"schema": "nymbus.twin_capture.v1", "net_session": net}))
     return path
 
 
 def log(link, n, e2e, srv, t0=0, step=100):
     return [[t0 + i * step, e2e + (i % 10), srv, i, link] for i in range(n)]
+
+
+def log2(link, n, e2e, srv, nbytes=(1500, 1520), t0=0, step=100):
+    """net_log.v2 rows: offset and round trip recorded, body size alternating between the two given sizes."""
+    return [r + [-3, 12, nbytes[i % 2]] for i, r in enumerate(log(link, n, e2e, srv, t0, step))]
 
 
 def test_summary_per_link_and_camera(tmp_path):
@@ -40,3 +46,28 @@ def test_old_exports_are_skipped_and_cli_writes_csv(tmp_path, capsys):
     assert p1.main([str(new), "--csv", str(out)]) == 0
     assert "| T4 | D |" in capsys.readouterr().out
     assert out.read_text().splitlines()[0].startswith("link,camera,")
+
+
+def test_v1_offset_unknown_and_estimated_bytes(tmp_path, capsys):
+    a = export(tmp_path, "t1.json", {"C": {"n": 600, "lost": 6, "log": log("T1", 600, 40, 20)}})
+    (row,) = p1.summarise(p1.load_rows([a]))
+    assert row["offset"] == "unknown" and row["bytes_src"] == "estimated" and row["bytes_per_sample"] == 1600
+    assert "offset unknown" in capsys.readouterr().err
+
+
+def test_v2_offset_known_and_measured_bytes(tmp_path):
+    a = export(tmp_path, "t5.json", {"E": {"n": 600, "lost": 0, "log": log2("T5", 600, 70, 30)}}, v2=True)
+    (row,) = p1.summarise(p1.load_rows([a]))
+    assert row["offset"] == "known" and row["bytes_src"] == "measured" and row["bytes_per_sample"] == 1510
+    assert row["mb_per_hour"] == round(10 * 3600 * 1510 / 1e6, 1)
+
+
+def test_bootstrap_ci_is_fixed_seed_and_brackets_the_estimate():
+    v = [40 + (i * 7) % 23 for i in range(400)]
+    a = p1.bootstrap_ci(v, n=300)
+    assert a == p1.bootstrap_ci(v, n=300)  # same seed, same interval
+    for q in (.5, .95):
+        lo, hi = a[q]
+        assert lo <= p1.pct(v, q) <= hi
+    assert p1.bootstrap_ci([], n=10) == {.5: (None, None), .95: (None, None)}
+    assert (p1.BOOT_N, p1.BOOT_SEED) == (10_000, 1510)

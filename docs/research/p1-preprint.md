@@ -19,10 +19,11 @@ Body-tracking on the edge usually means sending video to a server. Nymbus's dtom
 phone or tablet runs pose estimation on the device and sends only 33 body landmarks per sample to a PC on the
 same premises. We measure what that design costs on five local transports: USB with adb reverse (T1), Wi-Fi LAN
 (T3), a mobile hotspot (T4) and a Tailscale overlay (T5). For each one we report end-to-end delay
-(capture on the phone to display on the PC page), sample loss and data per hour. The study has one participant
+(capture on the phone to display on the PC page), sample loss and measured data per hour. The study has one participant
 and one capture device (N-of-1), and its three hypotheses were preregistered. **Results: TODO-DATA**.
-On the T1 vs T3 p95 delay (H1) we found `TODO-DATA`. On T4 vs T3 loss (H2) we found `TODO-DATA`. On the joints
-vs 720p video data ratio (H3) we found `TODO-DATA`.
+On the T1 vs T3 p95 delay (H1) we found `TODO-DATA`. On T4 vs T3 loss (H2) we found `TODO-DATA`. For the joints
+vs 720p video data ratio (H3), we give a modelled estimate rather than a test, because no video was measured:
+`TODO-DATA`.
 
 ## 1. Introduction
 
@@ -62,6 +63,7 @@ not listed there is reported as exploratory.
 - **H1** The T1 p95 end-to-end delay is lower than the T3 p95 end-to-end delay.
 - **H2** Sample loss on T4 is higher than on T3.
 - **H3** Joint data per hour is at most 1/15 of 720p video data per hour (overhead model: about 15–30×).
+  Reported as a **modelled estimate**, not a test (see §2.8).
 
 ### 2.2 Setup
 
@@ -87,6 +89,8 @@ address says nothing (for example, inside Docker), the page uses the "phone link
 
 The procedure is the one in the P1 capture checklist:
 
+The step-by-step checklist for each transport is in [p1-capture.md](p1-capture.md).
+
 1. Start dtom on the PC and open the PC page.
 2. Set the phone link to the session's transport **before** pairing.
 3. Connect the tablet over that transport and pair it.
@@ -100,33 +104,37 @@ Exports stay outside the repository (`data/inbox/p1/`), because they hold the pa
 ### 2.4 Measures
 
 For each joint sample, the page records: page receive time, capture-to-page delay (end-to-end, e2e),
-capture-to-server delay, sequence number and transport label. This is the export schema `nymbus.net_log.v1`.
-The phone's capture time is converted to the PC clock with an offset estimated from the minimum round trip.
+capture-to-server delay, sequence number, transport label, the phone-to-PC clock offset (`off_ms`), the best
+round trip (`rtt_ms`), and the size of the sample's JSON request body as received by the server (`bytes`,
+excluding HTTP and TLS headers). This is the export schema `nymbus.net_log.v2`. Older `net_log.v1` exports have
+only the first five fields. The phone's capture time is converted to the PC clock with an offset estimated
+from the minimum round trip.
 From these logs, `tools/p1_latency.py` computes per transport and camera:
 
 - end-to-end delay p50, p95 and p99 (ms), capture-to-server p50 and server-to-page p50;
 - sample rate (Hz), from the receive-time span;
 - loss %, as sequence gaps over (gaps + received);
-- estimated MB per hour = rate × 3600 × 1600 bytes. The 1600 bytes per sample is a fixed estimate of the JSON
-  payload (`BYTES_PER_SAMPLE` in `tools/p1_latency.py`); it is not measured on the wire.
+- bytes per sample: the mean measured `bytes` (v2). For v1 exports, the fixed 1600-byte estimate is used and
+  the row is labelled `estimated`;
+- MB per hour = rate × 3600 × bytes per sample.
+- clock offset `known` or `unknown` for each row: `unknown` for every v1 row.
 
 ### 2.5 Exclusion rule
 
 A session whose clock offset is unknown is excluded, because its delays are not comparable across devices.
 
-> **TODO-OWNER (blocks the exclusion rule):** the server receives the offset (`off`) and best round trip (`rtt`)
-> with each sample, but the `net_log.v1` export does not contain them. As things stand, no export can show whether
-> its clock offset was known. Before recording, either add those columns to the export, or decide how the rule
-> is checked (for example, a note per session).
+From `net_log.v2` onwards, every row carries its offset, so the rule can be checked from the export. Rows from
+v1 exports are flagged `offset unknown` and are left out of the preregistered analysis. (The v1 page logged a row
+only when an offset was present, but it did not record the value, so an export alone can't show it.)
 
 ### 2.6 Analysis
 
 As preregistered: medians per transport with a bootstrap 95% confidence interval (samples resampled within
-each transport, fixed seed). H1 compares p95 values, H2 compares loss percentages, and H3 compares MB per hour
-against the overhead model. No other tests are planned.
+each transport, fixed seed). H1 compares p95 values and H2 compares loss percentages. No other tests are planned.
 
-> **TODO-OWNER:** `tools/p1_report.py` does not compute bootstrap CIs yet. Either add them, with a test and a
-> recorded seed, before results are filled in, or report the deviation from the preregistration in §5.
+`tools/p1_report.py` uses a percentile bootstrap: 10,000 resamples with replacement within each transport, seed
+1510 (`BOOT_N` and `BOOT_SEED` in `tools/p1_latency.py`), on offset-known rows only. It reports intervals for
+p50 (preregistered) and p95. The p95 interval is an addition and counts as exploratory (§2.8).
 
 ### 2.7 Provenance of numbers
 
@@ -145,22 +153,39 @@ exports can confirm the numbers came from them.
 | T4 | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
 | T5 | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
 
+### 2.8 Deviations from the preregistration
+
+Owner-approved changes, made on 8 Dec 2026 before any P1 session was recorded:
+
+1. **H3 is reported as a modelled estimate, not tested.** The joints side is now measured (mean request body
+   bytes per sample, §2.4). The 720p video side is still the 15–30× model; no video stream was recorded or
+   measured. A comparison against a modelled reference can't confirm or refute H3, so §3.3 gives the modelled
+   range and does not give a verdict.
+2. **Payload size is measured** (`bytes` in `net_log.v2`) instead of the fixed 1600-byte estimate that the
+   overhead model assumed.
+3. **Bootstrap details** were fixed before data collection: percentile method, 10,000 resamples, seed 1510. The
+   CI on p95 is an addition and is reported as exploratory.
+
 ## 3. Results
 
 **No P1 session has been recorded yet. All values below are placeholders.**
 
 ### 3.1 Per-transport summary
 
-Table 1 has the same columns as the `tools.p1_report` output. Paste the tool's rows; do not retype values.
+Table 1 copies these columns from the `tools.p1_report` rows. Copy the values from the tool's output; do not retype or round them.
 
-| link | camera | files | samples | minutes | rate_hz | loss_pct | e2e_p50_ms | e2e_p95_ms | e2e_p99_ms | cap_to_server_p50_ms | server_to_page_p50_ms | mb_per_hour |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| usb-adb (T1) | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
-| wifi (T3) | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
-| hotspot (T4) | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
-| cloud (T5) | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
+| link | camera | offset | samples | minutes | rate_hz | loss_pct | e2e_p50_ms | e2e_p95_ms | e2e_p99_ms | bytes_per_sample | mb_per_hour |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| usb-adb (T1) | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
+| wifi (T3) | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
+| hotspot (T4) | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
+| cloud (T5) | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA | TODO-DATA |
 
-Median end-to-end delay with bootstrap 95% CI per transport: `TODO-DATA` (needs the bootstrap; see §2.6).
+The full tool output also has `files`, `cap_to_server_p50_ms`, `server_to_page_p50_ms` and `bytes_src`. Those go
+in an appendix table.
+
+Median end-to-end delay with bootstrap 95% CI per transport (offset-known rows only): `TODO-DATA`, from the
+report's CI table.
 
 ### 3.2 Delay distribution
 
@@ -173,7 +198,7 @@ Median end-to-end delay with bootstrap 95% CI per transport: `TODO-DATA` (needs 
 |---|---|---|
 | H1 | T1 p95 e2e < T3 p95 e2e | TODO-DATA |
 | H2 | T4 loss % > T3 loss % | TODO-DATA |
-| H3 | joints MB/h ≤ 1/15 of 720p video MB/h | TODO-DATA (see §5 on what this comparison can show) |
+| H3 | joints MB/h ≤ 1/15 of 720p video MB/h | Modelled estimate only (§2.8): joints TODO-DATA MB/h (measured); video TODO-DATA MB/h (modelled, 15–30×) |
 
 ### 3.4 Exploratory
 
@@ -199,19 +224,17 @@ To be written. Areas to cover, with no references filled in yet:
 - **Short sessions.** At about 10 minutes per transport, rare stalls such as Wi-Fi roaming or hotspot power
   saving may not appear at all.
 - **Clock offset.** Delays rely on a phone-to-PC clock offset estimated from the minimum round trip. Asymmetric
-  paths bias it. As of this draft, the export does not include the offset, so the exclusion rule can't be checked
-  from the export alone (§2.5).
+  paths (common on hotspots and relayed Tailscale paths) bias it. The offset is now recorded (§2.5), but
+  recording it doesn't remove the bias.
 - **Transport labels.** Labels come from the sender's address, with a manual page selector as fallback. The
   selector defaults to Wi-Fi (T3). Inside Docker the address is uninformative, so a session run there depends on
   the selector being set correctly before pairing.
 - **Loss attribution.** Loss is counted per camera over a whole export and assigned to the transport used most
   in that file. That is why each export must hold exactly one transport.
-- **H3 is a model comparison, not a measurement.** MB per hour for joints uses a fixed 1600 bytes per sample,
-  not bytes measured on the wire. The video side is a modelled 15–30× factor (`tools/p1_report.py`); no video was
-  recorded or measured. As currently computed, H3 holds by construction. It can only be tested properly with
-  measured payload sizes and a measured 720p reference stream. `TODO-OWNER`: keep H3 as a model statement, or
-  measure both sides.
-- **Analysis tooling.** The preregistered bootstrap CIs are not implemented yet (§2.6).
+- **H3 is a modelled estimate.** The joints side is measured as JSON body bytes. That excludes HTTP and TLS
+  headers, so it understates bytes on the wire. The video side is a modelled 15–30× factor
+  (`tools/p1_report.py`); no video was recorded or measured. A measured 720p reference stream would be needed to
+  test H3 (§2.8).
 - **No accuracy claims.** This paper measures transport only. It makes no claim about pose accuracy, posture
   quality or health.
 
