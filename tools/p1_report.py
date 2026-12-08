@@ -12,16 +12,35 @@ from pathlib import Path
 
 from tools import p1_latency
 
-# Overhead model (research-map-2026-11-18): joints-only JSON is about 1/15 to 1/30 of 720p video.
+# Overhead model (research-map-2026-11-18; modelled, not measured): 720p video is about 15-30x joints-only JSON.
 VIDEO_FACTOR_LOW, VIDEO_FACTOR_HIGH = 15, 30
 COLORS = ["#1b9e77", "#d95f02", "#7570b3", "#e7298a", "#66a61e"]
 
 
-def e2e_by_link(groups):
+def e2e_by_link(groups, offset=None):
+    """{link: sorted delays}. offset="known" keeps only rows whose clock offset was recorded (net_log.v2);
+    with offset=None, rows of unknown offset are kept under "<link> (offset unknown)"."""
     out = defaultdict(list)
-    for (link, _cam), g in groups.items():
-        out[link].extend(g["e2e"])
+    for (link, _cam, off), g in groups.items():
+        if offset is not None and off != offset:
+            continue
+        out[link if off == "known" else f"{link} (offset unknown)"].extend(g["e2e"])
     return {k: sorted(v) for k, v in sorted(out.items())}
+
+
+def ci_table(groups):
+    """Preregistered analysis: per link, p50 and p95 end-to-end delay with percentile-bootstrap 95% CIs,
+    offset-known rows only (the exclusion rule)."""
+    series = e2e_by_link(groups, offset="known")
+    head = (f"| link | n | e2e_p50_ms | p50 95% CI | e2e_p95_ms | p95 95% CI |\n|---|---|---|---|---|---|\n")
+    if not series:
+        return head + "| – | 0 | – | – | – | – |\n"
+    body = ""
+    for link, v in series.items():
+        ci = p1_latency.bootstrap_ci(v)
+        body += (f"| {link} | {len(v)} | {p1_latency.pct(v, .5)} | {ci[.5][0]}–{ci[.5][1]} "
+                 f"| {p1_latency.pct(v, .95)} | {ci[.95][0]}–{ci[.95][1]} |\n")
+    return head + body
 
 
 def ecdf_svg(series, w=640, h=360, pad=48):
@@ -51,12 +70,14 @@ def ecdf_svg(series, w=640, h=360, pad=48):
 
 
 def comparison_row(rows):
-    rates = [r["mb_per_hour"] for r in rows if r["mb_per_hour"] is not None]
-    if not rates:
-        return "| model | joints vs 720p video | – | – |\n"
-    j = max(rates)
-    return (f"| joints (measured, max link) | {j} MB/h | 720p video, model {VIDEO_FACTOR_LOW}–{VIDEO_FACTOR_HIGH}× larger "
-            f"| {round(j * VIDEO_FACTOR_LOW)}–{round(j * VIDEO_FACTOR_HIGH)} MB/h |\n")
+    rated = [r for r in rows if r["mb_per_hour"] is not None]
+    if not rated:
+        return "| joints vs 720p video | – | – | – |\n"
+    top = max(rated, key=lambda r: r["mb_per_hour"])
+    j = top["mb_per_hour"]
+    return (f"| joints (max link; bytes/sample {top['bytes_src']}: {top['bytes_per_sample']}) | {j} MB/h "
+            f"| 720p video, modelled {VIDEO_FACTOR_LOW}–{VIDEO_FACTOR_HIGH}× larger (not measured) "
+            f"| {round(j * VIDEO_FACTOR_LOW)}–{round(j * VIDEO_FACTOR_HIGH)} MB/h (modelled) |\n")
 
 
 def build_report(paths, svg_name="p1-ecdf.svg"):
@@ -65,7 +86,12 @@ def build_report(paths, svg_name="p1-ecdf.svg"):
     if not rows:
         return None, None
     md = ("# P1 network report\n\n## Per-link summary\n\n" + p1_latency.markdown(rows) +
-          "\n## Overhead model\n\n| measured | value | comparison | estimate |\n|---|---|---|---|\n" +
+          "\nRows with offset `unknown` come from net_log.v1 exports (clock offset not recorded); the "
+          "preregistered exclusion rule drops them from the analysis below.\n"
+          f"\n## End-to-end delay with bootstrap 95% CI (offset known only; {p1_latency.BOOT_N} resamples, "
+          f"seed {p1_latency.BOOT_SEED})\n\n" + ci_table(groups) +
+          "\n## Overhead (modelled estimate)\n\nThe video side is a model, not a measurement.\n\n"
+          "| joints | value | comparison | estimate |\n|---|---|---|---|\n" +
           comparison_row(rows) +
           f"\n## End-to-end delay ECDF\n\n![ECDF of end-to-end delay per link]({svg_name})\n")
     return md, ecdf_svg(e2e_by_link(groups))

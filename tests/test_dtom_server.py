@@ -99,6 +99,9 @@ def test_landmarks_store_timing_fields_and_ignore_non_numbers(srv):
     assert (last["seq"], last["t_cap"], last["off"], last["rtt"]) == (7, 1000.5, -3, None)
     assert len(last["facing"]) == 12 and len(last["world"][0]) == 3 and len(last["img"][0]) == 4
     assert last["t_recv"] > 0 and srv.STATE["seq"] == 1
+    sent = len(json.dumps({"code": srv.CODE, **pose(), "facing": "user" * 10,
+                           "seq": 7, "t_cap": 1000.5, "off": -3, "rtt": "12"}).encode())
+    assert last["bytes"] == sent  # P1 v2: the request body size, measured on arrival
 
 
 def test_pc_only_endpoints_are_refused_on_the_phone_port(srv):

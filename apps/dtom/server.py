@@ -224,9 +224,11 @@ class Handler(SimpleHTTPRequestHandler):
                 PHONES[ip]["last"] = {"t": time.time(), "world": world, "img": img,
                                       "facing": str(data.get("facing", ""))[:12],
                                       # timing for the network study: capture time (device clock), device->PC clock offset,
-                                      # sequence number, best round trip, and PC receive time (all ms)
+                                      # sequence number, best round trip, PC receive time (all ms), and the size of
+                                      # this request's JSON body (bytes on the wire, without HTTP/TLS headers)
                                       "seq": num("seq"), "t_cap": num("t_cap"), "off": num("off"), "rtt": num("rtt"),
-                                      "t_recv": time.time() * 1000, "link": link_for(ip)}
+                                      "t_recv": time.time() * 1000, "link": link_for(ip),
+                                      "bytes": int(self.headers.get("Content-Length") or 0) or None}
                 STATE["seq"] += 1
                 LOCK.notify_all()
             return self.json(200, {"ok": True, "t": time.time() * 1000})
