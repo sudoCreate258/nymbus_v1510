@@ -3,7 +3,7 @@ on:
   workflow_dispatch:   # redeploy by hand: gh workflow run pages.yml --ref develop
   push:
     branches: [develop]
-    paths: ["apps/dtom/**", "scripts/fetch-dtom-models.sh"]
+    paths: ["apps/dtom/**", "scripts/fetch-dtom-models.sh", ".github/workflows/pages.yml"]
 permissions:
   contents: read
   pages: write
@@ -18,16 +18,16 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Copy the static demo page only
         run: |
           mkdir site
           cp apps/dtom/index.html site/index.html
       - name: Self-host the pose library, wasm and models (pinned, SHA-256 checked)
         run: bash scripts/fetch-dtom-models.sh site/vendor/mediapipe
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5   # wraps upload-artifact v7 (node24)
         with:
           path: site
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
