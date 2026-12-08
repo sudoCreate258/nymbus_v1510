@@ -192,7 +192,7 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
     <div class="row" style="margin-top:10px">
       <input id="note" placeholder="Note (e.g. left hamstring tight after desk day)" style="flex:1">
     </div>
-    <div class="row"><button id="exportBtn">Export session JSON</button> <button id="driveExport">Export drive sessions JSON</button><span class="muted" id="count">0 samples</span> <label class="muted"><input type="checkbox" id="blurOthers"> cover other people in the camera previews</label> <button id="forgetAll" title="removes everything dtom keeps in this browser: scan, settings, calibration, queue, token">Delete my dtom data (this browser)</button></div>
+    <div class="row"><button id="exportBtn">Export session JSON</button> <button id="driveExport">Export drive sessions JSON</button><span class="muted" id="count">0 samples</span> <label class="muted"><input type="checkbox" id="blurOthers"> cover other people in the camera previews</label> <button id="forgetAll" title="removes everything dtom keeps in this browser: scan, settings, calibration, drive sessions, queue, token">Delete my dtom data (this browser)</button></div>
 
     <details><summary>Camera won't start?</summary>
       <ol class="muted">
@@ -827,8 +827,10 @@ function voiceTick(){
   VOICE.pending={r:pick.r,t:now,cur:pick.cur,base:pick.base??Math.max(.01,pick.cur()||0)};
 }
 setInterval(()=>{try{voiceTick();}catch(e){}},1000);
-$('forgetAll').onclick=()=>{if(!confirm('Delete everything dtom keeps in this browser (scan, settings, calibration, unsent minutes, token)? Minutes already sent to Nymbus are not affected.'))return;
-  try{for(const k of Object.keys(localStorage))if(k.startsWith('nymbus.'))localStorage.removeItem(k);}catch(e){}window.__noSave=true;location.replace(location.pathname);};
+// everything dtom keeps in this browser: keys start with nymbus. or dtom. (drive sessions: dtom.drive_sessions.v1)
+function forgetBrowserData(){const gone=[];try{for(const k of Object.keys(localStorage))if(k.startsWith('nymbus.')||k.startsWith('dtom.')){localStorage.removeItem(k);gone.push(k);}}catch(e){}return gone;}
+$('forgetAll').onclick=()=>{if(!confirm('Delete everything dtom keeps in this browser (scan, settings, calibration, drive sessions, unsent minutes, token)? Minutes already sent to Nymbus are not affected.'))return;
+  forgetBrowserData();window.__noSave=true;location.replace(location.pathname);};
 $('speakTest').onclick=()=>speak(SAY.back[DRIVE.phase?'drive':'desk']);
 function actv(){const v=$('activity').value;if(v!=='auto')return v;return lastPosture==='standing'&&Date.now()-lastPostureT<60000?'standdesk':'sitting';}
 const REG=['neck','back','shL','shR'],COACH_REGION={head:'neck',lean:'back',shoulders:null,hips:null},NYMBUS_URL='http://127.0.0.1:8000/api/twin/minute';
@@ -2193,6 +2195,7 @@ window.__fatigue={step:fatigueStep,FATIGUE,strain,seen:sawPerson,compute:()=>com
 window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
 window.__laptopTop=laptopTop;   // test hook: laptop prop placement
 window.__advice={camAdvice,CAMS};   // test hook: bug 7 camera advice
+window.__forget=forgetBrowserData;   // test hook: browser erasure covers every dtom key
 window.__autoscan={AUTO,scan,gate:autoGate,check:autoCheck,commit:autoCommit,undo:autoUndo,boneLen,CORE,setSide:t=>{lastSide=t;}};   // test hook: bug 21
 window.__hold={held:heldMin,restart:restartHold,strain,setSession:t=>{sessionStart=t;},hold:postureHold,PHOLD};   // test hook: bug 19
 window.__send={queue:nyQueue,send:sendQueue,show:showSend,rejected:()=>nyRejected};   // test hook: bug 23
