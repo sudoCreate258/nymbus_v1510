@@ -29,6 +29,7 @@ from core.models import (
     WearableDay,
     InsoleBatch,
     InsoleCalibration,
+    GroundTruthEvent,
     ChessGame,
     WeeklyCheck,
     WorkBlock,
@@ -37,7 +38,8 @@ from ledger.models import AccessEvent, Grant, Revocation
 
 PATH = Path(settings.BASE_DIR) / "docs" / "DATA_MODEL.md"
 RECORDS = [DailySnapshot, ProbeSession, WorkBlock, DiscomfortCheck, Reset, WeeklyCheck, TrainingSession, TrainingSet,
-           TwinCapture, PostureSample, TwinMinute, WearableDay, ChessGame, InsoleBatch, InsoleCalibration, Grant, Revocation, AccessEvent]
+           TwinCapture, PostureSample, TwinMinute, WearableDay, ChessGame, InsoleBatch, InsoleCalibration, GroundTruthEvent,
+           Grant, Revocation, AccessEvent]
 OTHER = [Contributor, Supersession, ProbeBaseline, Erasure]
 
 # Rules that live in clean()/save() rather than in field definitions. Keep in step with core/models.py.
@@ -76,6 +78,11 @@ MODEL_RULES = {
     InsoleCalibration: [
         "At least 2 points; `raw` rises strictly with `load_n`; no saturated point. The newest `measured_at` per (`device`, `foot`, `sensor`) is used.",
         "A force outside the calibrated range, or from a saturated reading, is null with a flag (no extrapolation).",
+    ],
+    GroundTruthEvent: [
+        "Its own record type: never a minute field, never changes a minute or MINUTE_VERSION. Used only by tools.sitstand_report.",
+        "A `sit` or `stand` tap holds until the next tap; `off` ends labelling. Idempotent on (`source`, `at`): a resend is a duplicate, another label a conflict.",
+        "Erasable with `erase_dtom` (window on `at`), like the other dtom records.",
     ],
     Grant: [
         "`purpose` must not be blank; `end`, when set, must be after `start` (also a database constraint).",

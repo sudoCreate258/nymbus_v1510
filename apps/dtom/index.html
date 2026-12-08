@@ -59,7 +59,7 @@
 var DEMO=!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)||/[?&]demo=1(&|$)/.test(location.search);
 if(DEMO){document.documentElement.classList.add('demo');document.getElementById('demoBanner').hidden=false;}
 </script>
-<style>.demo #sendRow,.demo #phoneBox,.demo #netRow,.demo #tokenBanner,.demo .cams .ptile{display:none!important}</style>
+<style>.demo #sendRow,.demo #gtRow,.demo #phoneBox,.demo #netRow,.demo #tokenBanner,.demo .cams .ptile{display:none!important}</style>
 <div id="tokenBanner" role="alert" hidden style="background:#4a1212;border-bottom:2px solid #ff6b6b;color:#ffd9d9;padding:8px 14px;font:bold 15px system-ui">Nymbus rejected the token — minutes are queued, not saved · <span id="tokenQueued">0</span> queued · paste the token from .env into “paste ingest token once”</div>
 <div id="driveBar" style="display:none;position:fixed;left:0;right:0;top:0;z-index:9998;background:#1b2a1b;border-bottom:1px solid #3a5a3a;padding:10px 14px;font:15px system-ui;color:#cfe8cf;gap:12px;align-items:center;flex-wrap:wrap">
   <b>Drive setup (parked):</b> <span id="driveCheck">check both camera pictures show your skeleton</span>
@@ -113,6 +113,9 @@ if(DEMO){document.documentElement.classList.add('demo');document.getElementById(
     <div class="row" id="sendRow"><label class="muted"><input type="checkbox" id="sendNymbus"> send a 1-minute summary to Nymbus (this computer only, no images)</label>
       <input id="nymbusToken" type="password" placeholder="paste ingest token once" autocomplete="off" style="width:15em">
       <span id="sendState" class="muted"></span></div>
+    <div class="row" id="gtRow" title="ground truth for checking dtom's sit/stand detection (bug 12): tap when you change position; stored apart from the minutes and never changes them"><span class="muted">I am now</span>
+      <button id="gtSit" data-gt="sit">Sit</button> <button id="gtStand" data-gt="stand">Stand</button> <button id="gtOff" data-gt="off" title="stop labelling (time after this is not ground truth)">Stop</button>
+      <span id="gtState" class="muted">ground truth: not labelling</span></div>
     <div class="row"><label class="muted">body mass <input id="massKg" type="number" value="98" min="30" max="250" step="0.5" style="width:4.5em"> kg</label>
       <label class="muted"><input type="checkbox" id="strainView" checked> colour dtom by muscle load</label>
       <label class="muted"><input type="checkbox" id="focusMode" checked> focus a camera on the working muscles + suggest small fixes</label>
@@ -945,6 +948,34 @@ function setTokenRejected(v){nyRejected=!!v;try{if(v)localStorage.setItem('nymbu
 function showBanner(){const b=$('tokenBanner');if(!b)return;b.hidden=DEMO||!nyRejected;$('tokenQueued').textContent=nyQueue.length;}
 function showSend(){showBanner();const el=$('sendState');if(!el)return;el.textContent=`${nySent} sent · ${nyQueue.length} waiting · ${nyLast}`;
   el.style.color=nyLast.startsWith('stored')?'var(--accent)':nyLast?'var(--hot)':'';}
+// Sit/stand ground truth (bug 12): the owner taps Sit / Stand when changing position (Stop ends labelling). Each tap is a
+// nymbus.ground_truth.v1 document sent to its own endpoint and table; it never touches minutes or MINUTE_VERSION.
+// Unsent taps wait in localStorage (nymbus.gtQueue) and are retried every 30 s. Checked by tools.sitstand_report.
+const GT_URL='http://127.0.0.1:8000/api/twin/groundtruth';
+const GT={queue:(()=>{try{return JSON.parse(localStorage.getItem('nymbus.gtQueue')||'[]');}catch(e){return [];}})(),label:null,at:null,sent:0,busy:false,last:''};
+const gtSave=()=>{try{localStorage.setItem('nymbus.gtQueue',JSON.stringify(GT.queue));}catch(e){}};
+function gtShow(){const el=$('gtState');if(!el)return;
+  for(const b of document.querySelectorAll('#gtRow [data-gt]'))b.classList.toggle('primary',b.dataset.gt===GT.label&&GT.label!=='off');
+  const now=GT.label&&GT.label!=='off'?`${GT.label==='sit'?'sitting':'standing'} since ${GT.at.toLocaleTimeString()}`:'not labelling';
+  el.textContent=`ground truth: ${now} · ${GT.sent} sent · ${GT.queue.length} waiting${GT.last?' · '+GT.last:''}`;}
+function gtTap(label,at=new Date()){
+  if(DEMO||!['sit','stand','off'].includes(label))return null;
+  const doc={schema:'nymbus.ground_truth.v1',source:'dtom',label,at:at.toISOString()};
+  GT.label=label;GT.at=at;GT.queue.push(doc);while(GT.queue.length>500)GT.queue.shift();gtSave();gtShow();gtSend();return doc;}
+async function gtSend(){
+  if(DEMO||GT.busy||!GT.queue.length)return;const tok=(()=>{try{return localStorage.getItem('nymbus.token')||'';}catch(e){return '';}})();
+  if(!tok){GT.last='add the ingest token';return gtShow();}
+  GT.busy=true;
+  try{while(GT.queue.length){let res;
+      try{res=await fetch(GT_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Nymbus-Token':tok},body:JSON.stringify(GT.queue[0])});}
+      catch(e){GT.last='Nymbus not reachable — will retry';break;}
+      if(res.status===201||res.status===200){GT.queue.shift();GT.sent++;GT.last='stored ✓';}
+      else if(res.status===400||res.status===409||res.status===413){GT.queue.shift();GT.last=`tap rejected (${res.status})`;}
+      else{GT.last=res.status===401?'token rejected':`Nymbus answered ${res.status} — will retry`;break;}}
+  }finally{GT.busy=false;gtSave();gtShow();}}
+for(const b of document.querySelectorAll('#gtRow [data-gt]'))b.onclick=()=>gtTap(b.dataset.gt);
+if(!DEMO)setInterval(gtSend,30000);gtShow();
+window.__gt={tap:gtTap,send:gtSend,GT};   // test hook
 async function makeDetector(){
   try{const fs=await vision.FilesetResolver.forVisionTasks(MP.wasm);
     return await vision.ObjectDetector.createFromOptions(fs,{baseOptions:{modelAssetPath:MP.model('objects'),delegate:'GPU'},

@@ -31,6 +31,8 @@ def mike(db):
     store_batch(json.loads((Path(__file__).resolve().parent / "fixtures" / "insole_batch.SYNTHETIC.json").read_text()), m)
     call_command("add_insole_calibration", "--device", "esp32-a1b2c3", "--foot", "L", "--sensor", "heel", "--fw",
                  "0.1.0", "--point", "none:0:300", "--point", "bottle_1l:9.8:3400", stdout=StringIO())
+    from core.services.groundtruth import store_event  # bug 12: ground_truth_event rows
+    store_event({"schema": "nymbus.ground_truth.v1", "source": "dtom", "label": "sit", "at": "2026-11-20T15:00:00+00:00"}, m)
     return m
 
 

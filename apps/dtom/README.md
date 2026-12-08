@@ -23,6 +23,13 @@ Tick "send a 1-minute summary to Nymbus" and paste the ingest token once (from `
 dtom POSTs `nymbus.twin_minute.v1` documents to http://127.0.0.1:8000/api/twin/minute. Validation lives in
 `twin_metrics/dtom.py`. Extra fields dtom adds (activity, stretch_s, drive, relief, lower_body) are accepted and stored.
 
+## Sit/stand ground truth (bug 12)
+The **I am now: Sit / Stand / Stop** bar records when you change position, to check dtom's sit/stand detection.
+Each tap is a `nymbus.ground_truth.v1` document POSTed (same token) to http://127.0.0.1:8000/api/twin/groundtruth and
+stored as its own `ground_truth_event` record. Taps never change minutes or `MINUTE_VERSION`. Unsent taps wait in
+this browser and are retried every 30 s. Check agreement from an export:
+`python3 -m tools.sitstand_report data/mcp/main.jsonl --date YYYY-MM-DD` (pass = at least 90 % of scored minutes).
+
 ## Privacy
 - The ingest token is kept in this browser only (localStorage `nymbus.token`), never in the page or the repo.
 - Saved scans and settings stay in this browser (`nymbus.twin.v1`).

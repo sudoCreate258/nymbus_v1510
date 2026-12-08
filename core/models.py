@@ -1156,3 +1156,35 @@ class TwinMinute(ProvenancedRecord):
         if isinstance(self.data, dict) and (start != self.t_start or end != self.t_end
                                             or self.data.get("source") != self.source):
             raise ValidationError("source, t_start and t_end must equal the document's.")
+
+
+class GroundTruthEvent(ProvenancedRecord):
+    """One sit/stand ground-truth tap from the dtom page (bug 12, nymbus.ground_truth.v1): from `at` on, the owner
+    says they are sitting, standing, or no longer labelling (`off`). Used only to validate dtom's sit/stand detection
+    (tools.sitstand_report). Its own record type: never a minute field, never changes a minute or MINUTE_VERSION.
+    Idempotent on (source, at)."""
+
+    record_kind = "ground_truth_event"
+    SCHEMA = "nymbus.ground_truth.v1"
+
+    class Label(models.TextChoices):
+        SIT = "sit"
+        STAND = "stand"
+        OFF = "off", "off (stopped labelling)"
+
+    source = models.CharField(max_length=16, default="dtom")
+    label = models.CharField(max_length=8, choices=Label.choices)
+    at = models.DateTimeField(help_text="Tap time (browser clock).")
+
+    class Meta:
+        ordering = ["-at"]
+
+    def __str__(self):
+        return f"ground truth {self.label} {self.at:%Y-%m-%d %H:%M:%S} {self.cid[:12]}"
+
+    def clean(self):
+        super().clean()
+        from twin_metrics.groundtruth import SOURCES
+
+        if self.source not in SOURCES:
+            raise ValidationError({"source": f"one of {', '.join(SOURCES)}"})
