@@ -985,3 +985,16 @@ def test_desk_hiding_hips_names_the_desk_and_the_side_camera(page_url):
     assert "camera A sees them" in r["withSide"]
     assert "desk or table" not in r["sideOwn"]
     assert "desk or table hides your hips" not in r["noShoulders"]
+
+
+FORGET = """()=>{window.__noSave=true;
+  for(const k of ['nymbus.queue','nymbus.token','dtom.drive_sessions.v1','other.app.key'])localStorage.setItem(k,'[]');
+  const gone=__forget().sort();return {gone,left:Object.keys(localStorage).sort()};}"""
+
+
+def test_delete_my_dtom_data_clears_every_dtom_key_including_drive_sessions(page_url):
+    """Foundation v1: the browser erasure button also removes drive sessions (dtom.drive_sessions.v1), not only
+    nymbus.* keys; keys of other apps on the same origin stay."""
+    r = _fs_run(page_url, FORGET)
+    assert "dtom.drive_sessions.v1" in r["gone"] and "nymbus.queue" in r["gone"] and "nymbus.token" in r["gone"]
+    assert not any(k.startswith(("nymbus.", "dtom.")) for k in r["left"]) and "other.app.key" in r["left"]
