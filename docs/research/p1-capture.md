@@ -20,6 +20,10 @@ export per session. Exports hold the participant's body data. They go in `data/i
 - [ ] `mkdir -p data/inbox/p1`
 - [ ] Note the tablet model, Android version and browser version for the preprint (§2.2).
 - [ ] Have the tablet charged and on a stand, with the participant in full view at the usual distance.
+- [ ] **ROM body model on.** The PC page shows `Scan done` (or `Auto scan · coverage …`) next to the scan button.
+      If it shows `Scan: not started`, run **Start body scan** once before the first session. Without a finished
+      scan the export's `body_model` is `null`: it has no `range_of_motion_deg`, and the twin's range-of-motion
+      trend (`dtom_rom_trend`) stays empty.
 
 ## Every session
 
@@ -37,6 +41,11 @@ export per session. Exports hold the participant's body data. They go in `data/i
    - If offset is `unknown`, the page is older than v2. Update it and record the session again.
    - If offset is `known` but bytes_src is `estimated`, the server is older than the page. Run
      `systemctl --user restart nymbus-dtom` and record the session again.
+   Then check that the export carries the ROM body model (prints the joint count only, no values):
+
+       python3 -c "import json,sys; b=json.load(open(sys.argv[1])).get('body_model') or {}; print(len(b.get('range_of_motion_deg') or {}), 'ROM joints')" data/inbox/p1/<file>.json
+
+   It must print more than `0 ROM joints`. If it prints 0, finish a body scan and record the session again.
 8. Write a line in `data/inbox/p1/sessions.md`. That file stays local; do not commit it:
    `T? · file · sha1 (sha1sum <file>) · date and time · notes (anything unusual)`.
 

@@ -961,3 +961,52 @@ def test_pages_build_exports_session_json_without_a_token():
     assert 'id="exportBtn"' in html and 'id="driveExport"' in html
     assert "X-Nymbus-Token" in html and "driveSessionSave" in html
     assert "fetch(" not in html[html.index("const DRIVE_KEY"):html.index("const STRETCH")]
+
+
+def test_sit_stand_tap_bar_sends_ground_truth_and_leaves_minutes_alone(page_url):
+    """Bug 12: Sit / Stand / Stop taps go to /api/twin/groundtruth as nymbus.ground_truth.v1, never into the
+    minute queue; the minute version stays v5. The bar is hidden in the demo and taps do nothing there."""
+    import json
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        try:
+            page = browser.new_page()
+            errors, posts = [], []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+
+            cors = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, X-Nymbus-Token",
+                    "Access-Control-Allow-Methods": "POST"}
+
+            def route(r):
+                if r.request.url == "http://127.0.0.1:8000/api/twin/groundtruth":
+                    if r.request.method == "OPTIONS":
+                        return r.fulfill(status=204, headers=cors)
+                    posts.append(json.loads(r.request.post_data))
+                    return r.fulfill(status=201, headers=cors, json={"outcome": "created"})
+                return r.continue_() if r.request.url.startswith(page_url) else r.abort()
+
+            page.route("**/*", route)
+            page.goto(page_url + "/index.html")
+            page.evaluate("()=>{window.__noSave=true;localStorage.setItem('nymbus.token','test-only')}")
+            assert page.locator("#gtRow").is_visible()
+            page.click("#gtStand")
+            page.wait_for_function("document.getElementById('gtState').textContent.includes('1 sent')")
+            assert "standing since" in page.inner_text("#gtState")
+            page.click("#gtOff")
+            page.wait_for_function("document.getElementById('gtState').textContent.includes('2 sent')")
+            assert [d["label"] for d in posts] == ["stand", "off"]
+            assert all(set(d) == {"schema", "source", "label", "at"} and d["schema"] == "nymbus.ground_truth.v1"
+                       and d["source"] == "dtom" for d in posts)
+            minute = page.evaluate("()=>{__minute.flush();return {doc:__minute.log[__minute.log.length-1],"
+                                   "q:JSON.parse(localStorage.getItem('nymbus.queue')||'[]')}}")
+            assert minute["doc"]["version"] == "v5" and "label" not in minute["doc"]
+            assert not any(d.get("schema") == "nymbus.ground_truth.v1" for d in minute["q"])
+            assert errors == []
+
+            demo = browser.new_page()
+            demo.route("**/*", lambda r: r.continue_() if r.request.url.startswith(page_url) else r.abort())
+            demo.goto(page_url + "/index.html?demo=1")
+            assert not demo.locator("#gtRow").is_visible()
+            assert demo.evaluate("()=>__gt.tap('sit')") is None
+        finally:
+            browser.close()

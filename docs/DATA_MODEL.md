@@ -422,6 +422,26 @@ Rules:
 - At least 2 points; `raw` rises strictly with `load_n`; no saturated point. The newest `measured_at` per (`device`, `foot`, `sensor`) is used.
 - A force outside the calibrated range, or from a saturated reading, is null with a flag (no extrapolation).
 
+### GroundTruthEvent (`ground_truth_event`)
+
+One sit/stand ground-truth tap from the dtom page (bug 12, nymbus.ground_truth.v1): from `at` on, the owner says they are sitting, standing, or no longer labelling (`off`). Used only to validate dtom's sit/stand detection (tools.sitstand_report). Its own record type: never a minute field, never changes a minute or MINUTE_VERSION. Idempotent on (source, at).
+
+| field | type | required | bounds / choices | notes |
+|---|---|---|---|---|
+| `id` | id | auto |  |  |
+| `cid` | text (max 128) | auto |  |  |
+| `contributor` | FK -> Contributor | required |  |  |
+| `created_at` | datetime (UTC) | auto |  |  |
+| `created_seq` | BigIntegerField | auto |  | Creation order across all records (not content). |
+| `source` | text (max 16) | default `dtom` |  |  |
+| `label` | text (max 8) | required | one of: `sit`, `stand`, `off` |  |
+| `at` | datetime (UTC) | required |  | Tap time (browser clock). |
+
+Rules:
+- Its own record type: never a minute field, never changes a minute or MINUTE_VERSION. Used only by tools.sitstand_report.
+- A `sit` or `stand` tap holds until the next tap; `off` ends labelling. Idempotent on (`source`, `at`): a resend is a duplicate, another label a conflict.
+- Erasable with `erase_dtom` (window on `at`), like the other dtom records.
+
 ### Grant (`grant`)
 
 Permission for one simulated recipient to read one data category, for a stated purpose.

@@ -52,7 +52,8 @@ def state(who):
 def test_dry_run_deletes_nothing(people):
     mike, _ = people
     before = state(mike)
-    assert erase(mike, T, T + 5 * MIN) == {"twin_minute": 5, "posture_sample": 0, "twin_capture": 0}
+    assert erase(mike, T, T + 5 * MIN) == {"twin_minute": 5, "posture_sample": 0, "twin_capture": 0,
+                                           "ground_truth_event": 0}  # bug 12: taps are erasable too
     out = StringIO()
     call_command("erase_dtom", "--since", T.isoformat(), "--until", (T + 5 * MIN).isoformat(), stdout=out)
     assert out.getvalue().startswith("DRY RUN, nothing deleted. Would erase for mike: 5 twin_minute")
