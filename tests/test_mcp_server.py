@@ -60,6 +60,7 @@ def test_launcher_runs_offline_read_only_and_never_sees_secrets():
     text = (ROOT / "scripts" / "mcp-server.sh").read_text(encoding="utf-8")
     run = text[text.index("exec docker run"):]
     assert "--network none" in run and "--read-only" in run and "--cap-drop ALL" in run
+    assert '--user "$(id -u):$(id -g)"' in run  # reads the 0600 exports as their owner, never as root
     mounts = [line.split()[1].strip('"') for line in run.splitlines() if line.strip().startswith("-v ")]
     assert mounts and all(m.endswith(":ro") for m in mounts)
     assert not any(s in run for s in (".env", "certs", "docker.sock", "-p ", "--publish", "nymbus_v1510"))

@@ -12,3 +12,5 @@ backup-not-configured
 rclone.conf
 *.key
 logs
+.worktrees
+data/mcp

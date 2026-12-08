@@ -23,6 +23,7 @@ case "${1:-run}" in
     docker image inspect "$image" >/dev/null 2>&1 || build
     mkdir -p "$root/data/mcp"
     exec docker run -i --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+      --user "$(id -u):$(id -g)" \
       -e NYMBUS_MCP_SOURCE="${NYMBUS_MCP_SOURCE:-scratch}" \
       -v "$root/modules/__init__.py:/app/modules/__init__.py:ro" \
       -v "$root/modules/mcp:/app/modules/mcp:ro" \
