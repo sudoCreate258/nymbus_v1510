@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""modules/mcp server: the seven tools are registered read-only and answer over the SDK; the launcher keeps the
+"""modules/mcp server: the tools are registered read-only and answer over the SDK; the launcher keeps the
 container offline and read-only. The SDK (mcp, requirements-dev.txt) is installed in GitHub CI; where it is
 missing (the local gate's runtime image) the SDK tests skip and the launcher tests still run."""
 import asyncio
@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "twin_export.SYNTHETIC.jsonl"
 TOOLS = {"dtom_session_summary", "dtom_rom_trend", "dtom_overuse_hotspots", "chess_recent_games",
-         "chess_opening_stats", "chess_blunder_profile", "twin_correlate"}
+         "chess_opening_stats", "chess_blunder_profile", "twin_correlate", "dtom_asymmetry"}
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def server(monkeypatch):
     return srv
 
 
-def test_seven_read_only_tools_are_registered(server):
+def test_all_tools_are_registered_read_only(server):
     tools = asyncio.run(server.server.list_tools())
     assert {t.name for t in tools} == TOOLS
     for t in tools:
@@ -48,6 +48,10 @@ def test_tools_answer_through_the_server(server):
     out = _result_json(asyncio.run(server.server.call_tool(
         "twin_correlate", {"metric_a": "dtom.load_avg.neck", "metric_b": "sleep.score", "window": "7d"})))
     assert out["n"] == 7 and out["small_sample"] is True
+    out = _result_json(asyncio.run(server.server.call_tool("dtom_session_summary", {"date": "latest"})))
+    assert out["date"] == "2026-11-20"
+    out = _result_json(asyncio.run(server.server.call_tool("dtom_asymmetry", {"joint": "shoulder", "weeks": 1})))
+    assert out["basis"] == "load"
 
 
 def test_correlate_description_lists_the_metrics(server):

@@ -95,3 +95,8 @@ def test_readme_documents_the_export_step():
     for needle in ("sh scripts/mcp-export.sh", "export_mcp_snapshot --main", "sh scripts/mcp-server.sh register",
                    "NYMBUS_MCP_SOURCE=main", "read-only"):
         assert needle in text, needle
+
+
+def test_asymmetry_fixture_imports_with_verified_cids():
+    call_command("import_my_data", str(ROOT / "tests" / "fixtures" / "twin_asymmetry.SYNTHETIC.jsonl"))
+    assert Contributor.objects.get(handle="synthetic") is not None
