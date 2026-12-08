@@ -685,9 +685,9 @@ def test_hidden_knees_use_standing_eye_height(page_url):
 LINK_RUN = """()=>{window.__noSave=true;const M=__minute,out={};
   M.flush();M.views([{c:{key:'C'}},{c:{key:'A'}}]);M.run(true);M.tick();M.views([]);M.tick();M.run(false);   // A and C sent joints; B ran but saw no one
   const base={off:0,t_recv:null};
-  M.netSample('C',{...base,seq:1,t_cap:Date.now()-40,link:'hotspot'});    // server knew the path
+  M.netSample('C',{...base,seq:1,t_cap:Date.now()-40,link:'hotspot',rtt:12.4,bytes:1517});    // server knew the path
   M.netSample('D',{...base,seq:1,t_cap:Date.now()-40});                   // older server / Docker: no link → selector
-  out.log={C:M.NET.C.log[0][4],D:M.NET.D.log[0][4]};
+  out.log={C:M.NET.C.log[0][4],D:M.NET.D.log[0][4]};out.v2={C:M.NET.C.log[0].slice(5),D:M.NET.D.log[0].slice(5)};
   M.flush();const d=M.log[M.log.length-1];out.joint=d.joint_cameras;out.net=d.net;out.version=d.version;return out;}"""
 
 
@@ -700,6 +700,8 @@ def test_minute_records_joint_cameras_and_link_from_path(page_url):
     assert out["net"]["C"]["link"] == "hotspot" and out["net"]["C"]["link_src"] == "ip"
     assert out["net"]["D"]["link"] == "wifi" and out["net"]["D"]["link_src"] == "selector"
     assert out["version"] == "v5"
+    # net_log.v2 columns off_ms, rtt_ms, bytes (P1 exclusion rule and measured payload)
+    assert out["v2"] == {"C": [0, 12, 1517], "D": [0, None, None]}
 
 
 # ---- 051 PR B: bugs 19-23 (synthetic values only) ----
