@@ -961,3 +961,27 @@ def test_pages_build_exports_session_json_without_a_token():
     assert 'id="exportBtn"' in html and 'id="driveExport"' in html
     assert "X-Nymbus-Token" in html and "driveSessionSave" in html
     assert "fetch(" not in html[html.index("const DRIVE_KEY"):html.index("const STRETCH")]
+
+
+DESK_ADVICE = """()=>{window.__noSave=true;const {camAdvice,CAMS}=__advice,out={};
+  const pt=(x,y,v)=>({x,y,z:0,visibility:v}),body=lower=>{const L=Array.from({length:33},(_,i)=>pt(.5,.2+i*.02,i<23?.9:lower));
+    L[0]=pt(.5,.15,.9);L[11]=pt(.42,.35,.9);L[12]=pt(.58,.35,.9);return L;};
+  const cam=(key,lm)=>({key,off:false,video:{videoWidth:640},res:{landmarks:[lm]},lastSeen:performance.now(),crop:null,luma:.6,bodyLuma:null});
+  const B=cam('B',body(.05));const saved=CAMS.slice();
+  CAMS.length=0;CAMS.push(B);out.alone=camAdvice(B).join(' | ');                  // front camera, desk hides hips and legs
+  const A=cam('A',body(.9));CAMS.push(A);out.withSide=camAdvice(B).join(' | ');   // camera A sees the hips
+  out.sideOwn=camAdvice(A).join(' | ');                                          // the side camera gets no desk tip
+  const Bfar=cam('B',body(.05));Bfar.res.landmarks[0][11]=pt(.42,.35,.1);Bfar.res.landmarks[0][12]=pt(.58,.35,.1);
+  CAMS.length=0;CAMS.push(Bfar);out.noShoulders=camAdvice(Bfar).join(' | ');      // not the desk pattern: old text
+  CAMS.length=0;CAMS.push(...saved);return out;}"""
+
+
+def test_desk_hiding_hips_names_the_desk_and_the_side_camera(page_url):
+    """Bug 7: a front camera behind a desk says the desk hides hips and legs and points at a side camera
+    (advice text only; minutes unchanged)."""
+    r = _fs_run(page_url, DESK_ADVICE)
+    assert "a desk or table hides your hips and legs" in r["alone"] and "beside you at hip height" in r["alone"]
+    assert "something blocks most of you" not in r["alone"]
+    assert "camera A sees them" in r["withSide"]
+    assert "desk or table" not in r["sideOwn"]
+    assert "desk or table hides your hips" not in r["noShoulders"]

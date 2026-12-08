@@ -1991,7 +1991,13 @@ function camAdvice(c){
   if(y1-y0>.95&&x1-x0>.6)tips.push('move it back — you fill the whole picture');
   else if((y1-y0)<.3&&z>2.5)tips.push('move it closer — you are small even with zoom');
   const avgVis=lm.reduce((a,q)=>a+(q.visibility??0),0)/33;
-  if(avgVis<.45)tips.push(seated?'raise it or move it to the side — the desk/chair hides most of you':'something blocks most of you — clear the view or raise it');
+  // bug 7: head and shoulders seen, nothing from the hips down = a desk or table in front of you (advice text only)
+  const up=(L,i)=>(L[i].visibility??0)>.5,lowerHidden=up(lm,0)&&(up(lm,11)||up(lm,12))&&![23,24,25,26].some(i=>up(lm,i));
+  if(lowerHidden){
+    const other=CAMS.find(o=>o!==c&&!o.off&&o.res?.landmarks?.length&&now-(o.lastSeen||0)<1500&&o.res.landmarks.some(L=>up(L,23)||up(L,24)));
+    tips.push(other?`a desk or table hides your hips and legs here — camera ${other.key} sees them, so leave this one for your head and shoulders`
+                   :'a desk or table hides your hips and legs — normal for a camera in front of a desk; for seated hips and legs, add a camera beside you at hip height (side view)');}
+  else if(avgVis<.45)tips.push(seated?'raise it or move it to the side — the desk/chair hides most of you':'something blocks most of you — clear the view or raise it');
   if(c.luma!=null){
     if(c.bodyLuma!=null&&c.luma-c.bodyLuma>.18&&avgVis<.6)tips.push('backlit — light behind you is brighter than you; face the light or turn a lamp toward you');
     else if(c.luma<.25)tips.push('too dark — add a light that faces you');
@@ -2186,6 +2192,7 @@ window.__standEye={get:()=>STANDEYE,set:v=>{STANDEYE=v;saveStandEye();},from:sta
 window.__fatigue={step:fatigueStep,FATIGUE,strain,seen:sawPerson,compute:()=>computeStrain(bodyModel())};   // test hook: drive the load x time model
 window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
 window.__laptopTop=laptopTop;   // test hook: laptop prop placement
+window.__advice={camAdvice,CAMS};   // test hook: bug 7 camera advice
 window.__autoscan={AUTO,scan,gate:autoGate,check:autoCheck,commit:autoCommit,undo:autoUndo,boneLen,CORE,setSide:t=>{lastSide=t;}};   // test hook: bug 21
 window.__hold={held:heldMin,restart:restartHold,strain,setSession:t=>{sessionStart=t;},hold:postureHold,PHOLD};   // test hook: bug 19
 window.__send={queue:nyQueue,send:sendQueue,show:showSend,rejected:()=>nyRejected};   // test hook: bug 23
