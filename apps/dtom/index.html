@@ -2226,6 +2226,7 @@ window.__fatigue={step:fatigueStep,FATIGUE,strain,seen:sawPerson,compute:()=>com
 window.__small={LOWER,lowerLine,lowerLineBase,focusLines:()=>focusLines(),FOCUS,REGION,strain,CAMS,coverBoxes};   // test hook: small text / cover fixes
 window.__laptopTop=laptopTop;   // test hook: laptop prop placement
 window.__advice={camAdvice,CAMS};   // test hook: bug 7 camera advice
+window.__bystander={detect:detectObjects};   // test hook: bug 5 (bystander check on unflipped image coords)
 window.__forget=forgetBrowserData;   // test hook: browser erasure covers every dtom key
 window.__autoscan={AUTO,scan,gate:autoGate,check:autoCheck,commit:autoCommit,undo:autoUndo,boneLen,CORE,setSide:t=>{lastSide=t;}};   // test hook: bug 21
 window.__hold={held:heldMin,restart:restartHold,strain,setSession:t=>{sessionStart=t;},hold:postureHold,PHOLD};   // test hook: bug 19
