@@ -13,11 +13,11 @@ from pathlib import Path
 
 from django.db import connection, transaction
 
-from ..models import Contributor, Erasure, PostureSample, TwinCapture, TwinMinute
+from ..models import Contributor, Erasure, GroundTruthEvent, PostureSample, TwinCapture, TwinMinute
 
 # kind -> (model, the field the window applies to)
 ERASABLE = {"twin_minute": (TwinMinute, "t_start"), "posture_sample": (PostureSample, "at"),
-            "twin_capture": (TwinCapture, "exported_at")}
+            "twin_capture": (TwinCapture, "exported_at"), "ground_truth_event": (GroundTruthEvent, "at")}
 
 
 class ErasureError(ValueError):

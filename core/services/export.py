@@ -27,13 +27,13 @@ from ledger.models import AccessEvent, Grant, Revocation
 
 from ..models import (IDENTITY_FIELDS, Contributor, DailySnapshot, DiscomfortCheck, ProbeSession, ProvenancedRecord, Reset,
                       Supersession, TrainingSession, TrainingSet, TwinCapture, PostureSample, TwinMinute, WearableDay, WeeklyCheck, ChessGame,
-                      InsoleBatch, InsoleCalibration,
+                      InsoleBatch, InsoleCalibration, GroundTruthEvent,
                       WorkBlock)
 
 FORMAT, VERSION = "nymbus-jsonl", 1
 RECORD_MODELS = [DailySnapshot, ProbeSession, WorkBlock, DiscomfortCheck, Reset, WeeklyCheck, TrainingSession,
                  TrainingSet, TwinCapture, PostureSample, TwinMinute, WearableDay, ChessGame,
-                 InsoleBatch, InsoleCalibration]  # the owner's data
+                 InsoleBatch, InsoleCalibration, GroundTruthEvent]  # the owner's data
 LEDGER_MODELS = [Grant, Revocation, AccessEvent]  # who may read it, and every read (M5)
 EXPORT_MODELS = RECORD_MODELS + LEDGER_MODELS
 BY_KIND = {m.record_kind: m for m in EXPORT_MODELS}

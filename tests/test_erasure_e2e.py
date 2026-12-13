@@ -11,13 +11,17 @@ from pathlib import Path
 import pytest
 from django.core.management import call_command
 
-from core.models import ChessGame, Contributor, DailySnapshot, Erasure, PostureSample, Supersession, TwinCapture, TwinMinute
+from core.models import (ChessGame, Contributor, DailySnapshot, Erasure, GroundTruthEvent, PostureSample, Supersession,
+                         TwinCapture, TwinMinute)
+from core.services.groundtruth import store_event
 from ledger.verify import verify
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "twin_export.SYNTHETIC.jsonl"
 WINDOW = ["--since", "2000-01-01T00:00Z", "--until", "2100-01-01T00:00Z"]
-DTOM = {"twin_minute", "posture_sample", "twin_capture"}
+DTOM = {"twin_minute", "posture_sample", "twin_capture", "ground_truth_event"}
+# bug 12 (#88): synthetic sit/stand taps, erasable like the other dtom kinds
+TAPS = [("sit", "2026-01-05T09:00:00+00:00"), ("stand", "2026-01-05T09:30:00+00:00"), ("off", "2026-01-05T10:00:00+00:00")]
 pytestmark = pytest.mark.django_db
 
 
@@ -29,13 +33,17 @@ def lines_of(path):
 def seeded(settings, tmp_path):
     settings.TWIN_CONTRIBUTOR = "synthetic"
     call_command("import_my_data", str(FIXTURE), stdout=StringIO())
+    who = Contributor.objects.get(handle="synthetic")
+    for label, at in TAPS:
+        assert store_event({"schema": "nymbus.ground_truth.v1", "source": "dtom", "label": label, "at": at}, who)[0] == "created"
     copies = tmp_path / "mcp"
     copies.mkdir()
     call_command("export_mcp_snapshot", "--out", str(copies / "scratch.jsonl"), stderr=StringIO())
     (copies / "main.jsonl").write_text((copies / "scratch.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
     (copies / "notes.txt").write_text("not an export", encoding="utf-8")
     erased = {i["cid"] for i in lines_of(copies / "scratch.jsonl") if i.get("type") == "record" and i["kind"] in DTOM}
-    return {"copies": copies, "erased": erased, "who": Contributor.objects.get(handle="synthetic")}
+    assert sum(1 for i in lines_of(copies / "scratch.jsonl") if i.get("kind") == "ground_truth_event") == len(TAPS)
+    return {"copies": copies, "erased": erased, "who": who}
 
 
 def erase(copies, *extra):
@@ -47,7 +55,7 @@ def erase(copies, *extra):
 def test_dry_run_lists_the_copies_and_changes_nothing(seeded):
     before = (seeded["copies"] / "scratch.jsonl").read_text(encoding="utf-8")
     text = erase(seeded["copies"])
-    assert "DRY RUN" in text and "main.jsonl (57 lines)" in text and "scratch.jsonl (57 lines)" in text
+    assert "DRY RUN" in text and "main.jsonl (60 lines)" in text and "scratch.jsonl (60 lines)" in text
     assert TwinMinute.objects.count() == 52 and (seeded["copies"] / "scratch.jsonl").read_text(encoding="utf-8") == before
 
 
@@ -55,11 +63,12 @@ def test_erasure_leaves_nothing_of_the_erased_kinds(seeded):
     who, copies, erased = seeded["who"], seeded["copies"], seeded["erased"]
     (copies / "main.jsonl").chmod(0o600)
     text = erase(copies, "--yes")
-    assert "52 twin_minute, 0 posture_sample, 4 twin_capture" in text and "Not touched: encrypted backup sets" in text
+    assert "52 twin_minute, 0 posture_sample, 4 twin_capture, 3 ground_truth_event" in text and "Not touched: encrypted backup sets" in text
     # database rows
     assert not TwinMinute.objects.exists() and not PostureSample.objects.exists() and not TwinCapture.objects.exists()
+    assert not GroundTruthEvent.objects.exists()
     assert dict(Erasure.objects.filter(contributor=who).values_list("kind", "count")) == {
-        "twin_minute": 52, "posture_sample": 0, "twin_capture": 4}
+        "twin_minute": 52, "posture_sample": 0, "twin_capture": 4, "ground_truth_event": 3}
     # other kinds untouched, the ledger still verifies
     assert ChessGame.objects.filter(contributor=who).count() == 13 and DailySnapshot.objects.count() == 7
     assert verify(who)[0] == []
@@ -82,6 +91,6 @@ def test_erasure_leaves_nothing_of_the_erased_kinds(seeded):
 def test_no_correction_names_an_erased_record(seeded):
     erase(seeded["copies"], "--yes")
     live = set()
-    for model in (TwinMinute, PostureSample, TwinCapture):
+    for model in (TwinMinute, PostureSample, TwinCapture, GroundTruthEvent):
         live |= set(model.objects.values_list("cid", flat=True))
     assert not any(s.old_cid in seeded["erased"] or s.new_cid in seeded["erased"] for s in Supersession.objects.all())

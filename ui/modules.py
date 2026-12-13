@@ -62,7 +62,9 @@ CORE_CATEGORIES = {"daily_snapshot": "daily_metrics", "wearable_day": "daily_met
                    # dtom (027): posture, load and face estimates from the owner's cameras
                    "twin_capture": "posture", "posture_sample": "posture", "twin_minute": "posture",
                    # insoles (K3): raw foot-pressure readings and their bench calibrations; its own stream
-                   "insole_batch": "foot_pressure", "insole_calibration": "foot_pressure"}
+                   "insole_batch": "foot_pressure", "insole_calibration": "foot_pressure",
+                   # bug 12: the owner's sit/stand taps that check dtom's posture detection
+                   "ground_truth_event": "posture"}
 CATEGORY_LABELS = {
     "daily_metrics": "Daily metrics (sleep, heart rate, body composition)",
     "wellbeing": "Wellbeing (weekly check)",
