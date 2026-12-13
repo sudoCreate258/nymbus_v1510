@@ -1047,3 +1047,30 @@ def test_delete_my_dtom_data_clears_every_dtom_key_including_drive_sessions(page
     r = _fs_run(page_url, FORGET)
     assert "dtom.drive_sessions.v1" in r["gone"] and "nymbus.queue" in r["gone"] and "nymbus.token" in r["gone"]
     assert not any(k.startswith(("nymbus.", "dtom.")) for k in r["left"]) and "other.app.key" in r["left"]
+
+
+BYSTANDER = """(scene)=>{window.__noSave=true;
+  // synthetic person on the right half of camera A's picture (image coords 0..1): head, shoulders, hips, knees
+  const pt=(x,y)=>({x,y,z:0,visibility:.95}),lm=Array.from({length:33},()=>pt(.75,.5));
+  for(const i of [0,2,5,7,8])lm[i]=pt(.75,.15);lm[11]=pt(.68,.35);lm[12]=pt(.82,.35);lm[13]=pt(.66,.5);lm[14]=pt(.84,.5);
+  lm[15]=pt(.67,.6);lm[16]=pt(.83,.6);lm[23]=pt(.7,.65);lm[24]=pt(.8,.65);lm[25]=pt(.7,.8);lm[26]=pt(.8,.8);
+  const W=640,H=480,box=([x0,y0,x1,y1])=>({categories:[{categoryName:'person',score:.9}],
+    boundingBox:{originX:x0*W,originY:y0*H,width:(x1-x0)*W,height:(y1-y0)*H}});
+  const c={key:'A',flip:false,video:{videoWidth:W,videoHeight:H},res:{landmarks:[lm]},
+    od:{detectForVideo:()=>({detections:[box(scene.me),box(scene.other)]})}};
+  document.getElementById('aBack').checked=true;   // "sees my back" on: flips only the 3D twin, never this check
+  for(let i=0;i<3;i++)__bystander.detect(c,i);      // a cover needs three detection passes in a row
+  const same=(p,q)=>p.every((v,j)=>Math.abs(v-q[j])<1e-6);
+  return {meCovered:c.others.boxes.some(b=>same(b,scene.me)),otherCovered:c.others.boxes.some(b=>same(b,scene.other))};}"""
+
+
+def test_sees_my_back_never_turns_the_user_into_a_bystander(page_url):
+    """Bug 5: the bystander check (isMe / meBox) runs on the camera's unflipped image coordinates, so ticking
+    "sees my back" can't make dtom cover the user as "not you". Synthetic scenes, camera A, back view on."""
+    # a nearer (bigger) person on the left: never covered (the biggest box never is), and neither are you. With
+    # flipped joints your box would look like a stranger's and be covered.
+    near = _fs_run(page_url, f"({BYSTANDER})({{me:[.6,.2,.9,.9],other:[.05,.05,.5,.95]}})")
+    assert near == {"meCovered": False, "otherCovered": False}
+    # a smaller person on the left: covered after three passes; you are not
+    far = _fs_run(page_url, f"({BYSTANDER})({{me:[.6,.1,.9,.95],other:[.1,.3,.3,.8]}})")
+    assert far == {"meCovered": False, "otherCovered": True}
