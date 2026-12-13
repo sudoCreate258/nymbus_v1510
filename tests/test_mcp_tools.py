@@ -228,3 +228,75 @@ def test_no_tool_returns_embedded_media_or_raw_capture(ex):
 def test_scrub_removes_media_keys_data_urls_and_long_text():
     out = T.scrub({"frame": "x", "a": ["data:video/webm;base64,AAA", "ok"], "b": "y" * 2000})
     assert "frame" not in out and out["a"] == ["[removed: embedded media]", "ok"] and len(out["b"]) < 600
+
+
+# --- v2: latest day, asymmetry -------------------------------------------------------------------------------------
+
+ASYM = ROOT / "tests" / "fixtures" / "twin_asymmetry.SYNTHETIC.jsonl"
+
+
+@pytest.fixture
+def asym():
+    return store.parse_lines(ASYM.read_text(encoding="utf-8").splitlines(), str(ASYM))
+
+
+def test_session_summary_latest_is_the_newest_day_with_measured_minutes(ex):
+    out = call(T.session_summary, ex, "latest")
+    assert out["status"] == "ok" and out["date"] == "2026-11-20" and out["minutes"] == 7
+    assert call(T.session_summary, ex, " LATEST ")["date"] == "2026-11-20"
+
+
+def test_session_summary_latest_ignores_gap_only_days_and_empty_exports():
+    keep = []
+    for line in lines():
+        item = json.loads(line)
+        data = (item.get("fields") or {}).get("data") or {}
+        if item.get("kind") != "twin_minute" or data.get("gap_reason") or data["t_start"] < "2026-11-20":
+            keep.append(line)
+    gaps_last = keep + [l for l in lines() if '"gap_reason": "hidden"' in l and "2026-11-20" in l]
+    ex = store.parse_lines(gaps_last)
+    assert call(T.session_summary, ex, "latest")["date"] == "2026-11-19"
+    empty = store.parse_lines(lines(drop_kinds=("twin_minute",)))
+    assert call(T.session_summary, empty, "latest")["status"] == "no_data"
+
+
+def test_asymmetry_uses_range_of_motion_when_both_sides_exist(asym):
+    out = call(T.asymmetry, asym, "shoulder", 3)
+    assert out["status"] == "ok" and out["basis"] == "rom" and out["basis_label"] == "range of motion"
+    rows = {r["week"]: r for r in out["weeks"]}
+    assert (rows["2026-11-02"]["left_deg_est"], rows["2026-11-02"]["right_deg_est"]) == (160.0, 150.0)
+    assert rows["2026-11-09"]["n_left"] == 2 and rows["2026-11-09"]["left_deg_est"] == 150.0
+    assert rows["2026-11-09"]["right_deg_est"] == 125.0 and rows["2026-11-09"]["diff_right_minus_left_deg_est"] == -25.0
+    assert rows["2026-11-09"]["asymmetry_pct_est"] == 16.7
+    assert rows["2026-11-16"]["n_left"] == 0 and rows["2026-11-16"]["asymmetry_pct_est"] is None
+    assert out["weeks_with_both_sides"] == 2 and out["larger_side_latest"] == "left"
+    assert "range of motion" in out["source_note"].lower() and "estimate" in out["estimate_note"]
+
+
+def test_asymmetry_equal_sides(asym):
+    out = call(T.asymmetry, asym, "Elbow", 3)
+    week = out["weeks"][0]
+    assert week["asymmetry_pct_est"] == 0.0 and out["larger_side_latest"] == "equal"
+
+
+def test_asymmetry_falls_back_to_shoulder_load_and_says_so(ex):
+    out = call(T.asymmetry, ex, "shoulder", 1)
+    assert out["status"] == "ok" and out["basis"] == "load" and "load" in out["source_note"]
+    week = out["weeks"][0]
+    assert week["week"] == "2026-11-16" and week["n_left"] == 31 and week["n_right"] == 31
+    assert (week["left_pct_est"], week["right_pct_est"]) == (3.0, 4.0)
+    assert week["diff_right_minus_left_pct_est"] == 1.0 and week["asymmetry_pct_est"] == 25.0
+    assert out["larger_side_latest"] == "right" and "left_deg_est" not in week
+
+
+def test_asymmetry_without_both_sides_or_load(asym):
+    assert call(T.asymmetry, asym, "knee", 4)["status"] == "no_data"          # left only, no load for knees
+    assert call(T.asymmetry, asym, "shoulder", 1)["status"] == "no_data"      # right only that week, no minutes
+    out = call(T.asymmetry, asym, "neck", 4)
+    assert out["status"] == "invalid" and "elbow, knee, shoulder" in out["message"]
+    assert call(T.asymmetry, asym, "shoulder", 0)["status"] == "invalid"
+
+
+def test_asymmetry_returns_no_raw_capture(asym):
+    text = json.dumps(call(T.asymmetry, asym, "shoulder", 8))
+    assert "SYNTHETIC" not in text and "posture_samples" not in text and "body_model" not in text

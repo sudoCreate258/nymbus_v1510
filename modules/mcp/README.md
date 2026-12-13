@@ -1,12 +1,13 @@
 # modules/mcp: read-only MCP server over the twin
 
-Exposes the dtom and chess twins to agents (Claude Code, other MCP clients) through seven read-only
+Exposes the dtom and chess twins to agents (Claude Code, other MCP clients) through eight read-only
 tools. The server uses stdio only and never opens a socket. It never connects to a database: it reads
 one export file, read-only.
 
 | Tool | What it answers |
 |---|---|
-| `dtom_session_summary(date)` | One local day: minutes, sitting time, load and fatigue per region (estimates) |
+| `dtom_session_summary(date)` | One local day (`YYYY-MM-DD` or `latest`): minutes, sitting time, load and fatigue per region (estimates) |
+| `dtom_asymmetry(joint, weeks)` | Left vs right per week: range of motion when captures have both sides, else shoulder load; `basis` says which (estimates) |
 | `dtom_rom_trend(joint, weeks)` | Weekly range of motion of one joint, from capture body models (estimates) |
 | `dtom_overuse_hotspots(window)` | Regions ranked by minutes above the load threshold, streaks, busiest hours (estimates) |
 | `chess_recent_games(n)` | The newest games, without the opponent hash or move list |
