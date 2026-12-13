@@ -183,10 +183,15 @@ def test_invalid_packets_are_dropped():
 
 
 def test_full_disk_buffer_drops_new_batches_and_says_so(tmp_path):
-    relay = make(tmp_path, "http://127.0.0.1:9", max_spool_bytes=600)
+    # A clock that moves on, as in real use (a batch per second). With the wall clock, a fast CI runner cut several
+    # batches in the same millisecond; they share a spool file name (first t_recv), so they replaced each other,
+    # the buffer never filled and nothing was dropped (flaked on run 49058161899, attempt 1).
+    ticks = iter(range(1, 10_000))
+    relay = make(tmp_path, "http://127.0.0.1:9", max_spool_bytes=600, clock=lambda: 1_700_000_000.0 + next(ticks))
     for i in range(6):
         relay.take(json.dumps(packet(i)).encode())
         relay.cut_due(force=True)
+    assert len(relay.spooled()) == relay.stats["batches"]  # every kept batch is its own file
     assert relay.stats["dropped_full"] > 0 and "full" in relay.status_line()
     assert relay.spool_bytes() <= 600
 
